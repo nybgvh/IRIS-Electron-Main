@@ -320,7 +320,8 @@ async function runRedlistNative(rootDir, speciesName, language) {
     if (!fs.existsSync(path.join(rootDir, speciesName))) { send({ event: "fatal", message: `Species folder not found: ${speciesName}` }); send({ event: "closed", code: 1 }); return; }
     names = [speciesName];
   } else {
-    names = fs.readdirSync(rootDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort();
+    // Hidden folders (names starting with ".") are not species.
+    names = fs.readdirSync(rootDir, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith(".")).map(d => d.name).sort();
   }
 
   const run = { type: "redlist", cancel: false, controller: new AbortController() };
