@@ -371,7 +371,11 @@ async function runRedlistNative(rootDir, speciesName, language) {
       succeeded++;
     } catch (err) {
       if (run.cancel) break;
-      send({ event: "error", species: sp, message: geminiClient.friendlyGeminiError(err, { model: rl.model }) });
+      const message = geminiClient.friendlyGeminiError(err, { model: rl.model });
+      send({ event: "error", species: sp, message });
+      // The service's own words, muted under the friendly line (key removed).
+      const detail = geminiClient.errorDetail(err, [rl.apiKey]);
+      if (detail && !message.includes(detail)) send({ event: "progress", species: sp, status: "log", message: detail });
       failed++;
     }
   }
