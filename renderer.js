@@ -1462,8 +1462,11 @@ function appendVoucherRawLog(message) {
   voucherLog.scrollTop = voucherLog.scrollHeight;
 }
 
-// Core voucher pipeline runner — called both from processImagesBtn and createSpeciesBtn
-async function runVoucherPipeline(rootDir, speciesName) {
+// Core voucher pipeline runner — called from createSpeciesBtn and addImagesBtn.
+// When nothing at all is transcribed, the species is deleted only if
+// opts.cleanupOnFail is set (New Species, right after creating it); every other
+// caller keeps the species and its images so the user can try again.
+async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
   openVoucherPanel(`Processing images — ${speciesName.replace(/_/g, " ")}`);
 
   window.api.offVoucherEvent();
@@ -1494,12 +1497,34 @@ async function runVoucherPipeline(rootDir, speciesName) {
         voucherClose.disabled     = false;
         voucherCancelBtn.disabled = true;
 
-        if (msg.cleanup) {
-          // Nothing transcribed — delete the species from DB and disk
+        if (msg.cleanup && !opts.cleanupOnFail) {
+          // Nothing transcribed, but the species existed before this run: keep it
+          // and its images.
+          voucherTitle.textContent  = "Transcription failed";
+          voucherStatus.textContent = "No specimens were transcribed. The images were kept — open the species to try again.";
+          voucherThenSumBtn.classList.add("hidden");
+          window.api.refreshSpecies(rootDir, speciesName).then(result => {
+            const sp = state.species.find(s => s.name === speciesName);
+            if (sp && result && !result.error) {
+              sp.specimenCount = result.specimenCount;
+              sp.hasSummary    = result.hasSummary;
+              renderSpeciesList();
+              updateStats();
+              if (state.active === speciesName && state.rootDir === rootDir) selectSpecies(sp);
+            }
+          });
+        } else if (msg.cleanup) {
+          // Nothing transcribed in a species just created — delete it from DB and disk
           voucherTitle.textContent  = "Transcription failed";
           voucherStatus.textContent = "No specimens were transcribed — removing species.";
           voucherThenSumBtn.classList.add("hidden");
-          window.api.deleteSpecies(rootDir, speciesName).then(() => {
+          window.api.deleteSpecies(rootDir, speciesName).catch(err => ({ error: err.message })).then(res => {
+            if (!res || res.error) {
+              // Not deleted: keep it listed and say why.
+              voucherStatus.textContent = "No specimens were transcribed, and the species could not be removed.";
+              appendVoucherLog("error", `Could not remove the species: ${res ? res.error : "unknown error"}`);
+              return;
+            }
             state.species  = state.species.filter(s => s.name !== speciesName);
             state.filtered = state.filtered.filter(s => s.name !== speciesName);
             if (state.active === speciesName) {
@@ -1689,8 +1714,9 @@ createSpeciesBtn.addEventListener("click", async () => {
   // Select the species in the viewer
   await selectSpecies(sp);
 
-  // Run VoucherVision directly — images are already in pics/, no re-picking needed
-  await runVoucherPipeline(result.rootDir, result.folderName);
+  // Run VoucherVision directly — images are already in pics/, no re-picking needed.
+  // The species was made just now from copies, so a total failure removes it.
+  await runVoucherPipeline(result.rootDir, result.folderName, { cleanupOnFail: true });
 
   createSpeciesBtn.disabled = false;
 });

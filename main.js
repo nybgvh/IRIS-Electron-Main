@@ -1157,7 +1157,8 @@ async function runVoucherNative(rootDir, speciesName) {
   // The renderer logs "cancelled" itself; just close the stream.
   if (run.cancel) { send({ event: "closed", code: 1 }); return; }
   if (ok === 0 && skipped === 0) {
-    // Nothing transcribed, ever: the renderer deletes the empty species (cleanup).
+    // Nothing transcribed, ever (cleanup). The renderer deletes the species only
+    // if it created it for this run; otherwise it keeps it and its images.
     send({ event: "progress", status: "complete", message: `No specimens could be transcribed (${fail} failed).` });
     send({ event: "done", succeeded: 0, failed: fail, cleanup: true });
     send({ event: "closed", code: 0 });
