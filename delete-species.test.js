@@ -93,7 +93,7 @@ test("removeSpeciesFolder changes nothing when the folder cannot be renamed", { 
   fs.chmodSync(root, 0o555);
   try {
     const result = await removeSpeciesFolder(path.join(root, "Quercus_alba"), { delayMs: 0 });
-    assert.match(result.error, /^Could not delete the folder because something is using its files\. .*\(EACCES: /);
+    assert.match(result.error, /^Something is using the species' files\. .*\(EACCES: /);
     assert.deepEqual(fs.readdirSync(root).sort(), ["Quercus_alba", "Quercus_rubra"]);
     assert.equal(fs.readFileSync(path.join(root, "Quercus_alba", "pics", "a.jpg"), "utf8"), "image");
     assert.equal(fs.readFileSync(path.join(root, "Quercus_alba", "a.json"), "utf8"), "{}");

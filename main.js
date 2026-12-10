@@ -798,7 +798,7 @@ async function removeSpeciesFolder(speciesDir, { attempts = 7, delayMs = 300 } =
       // briefly. A retried rename moves the whole folder or nothing.
       if (locked && attempt < attempts) { await new Promise(r => setTimeout(r, delayMs * attempt)); continue; }
       return { error: locked
-        ? `Could not delete the folder because something is using its files. Close File Explorer / Finder windows or image viewers showing it, pause OneDrive syncing for it if applicable, and try again. (${err.code}: ${speciesDir})`
+        ? `Something is using the species' files. Close File Explorer / Finder windows or image viewers showing it, pause OneDrive syncing for it if applicable, and try again. (${err.code}: ${speciesDir})`
         : err.message };
     }
   }
