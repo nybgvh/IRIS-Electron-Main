@@ -34,6 +34,7 @@ function onLoggedIn(user) {
   // keyboard focus cannot reach its controls (and their IPC calls) before then.
   document.getElementById("app").inert = false;
   document.getElementById("user-badge").textContent = user.email;
+  document.getElementById("user-badge").title = user.email;
   autoLoadLastFolder();
 }
 
@@ -162,6 +163,7 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   document.getElementById("app").inert = true;
   authScreen.classList.remove("hidden");
   document.getElementById("user-badge").textContent = "";
+  document.getElementById("user-badge").title = "";
   ["login-username", "login-password", "reg-username", "reg-password", "reg-confirm"].forEach(id => {
     document.getElementById(id).value = "";
   });

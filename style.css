@@ -118,6 +118,8 @@
   border: 1px solid var(--accent-dim);
 }
 
+.auth-tab:disabled { opacity: 0.6; cursor: not-allowed; }
+
 .auth-panel {
   display: flex;
   flex-direction: column;
@@ -156,6 +158,33 @@
 .auth-submit-btn:hover { background: var(--accent); }
 .auth-submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* Secondary auth actions (password reset, resend, back): quiet text buttons
+   under the primary .auth-submit-btn. */
+.auth-link-btn {
+  align-self: center;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 2px 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: color var(--transition);
+}
+
+.auth-link-btn:hover:not(:disabled) { color: var(--accent-text); text-decoration: underline; }
+.auth-link-btn:focus-visible { outline: 1px solid var(--accent-dim); outline-offset: 2px; }
+.auth-link-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.auth-link-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+#verification-email { color: var(--text-primary); word-break: break-all; }
+
 #auth-error {
   background: rgba(176, 104, 104, 0.15);
   border: 1px solid #b06868;
@@ -178,6 +207,10 @@
   font-size: 11px;
   color: var(--text-muted);
   font-style: italic;
+  min-width: 0;            /* long emails truncate instead of pushing the buttons */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #logout-btn {

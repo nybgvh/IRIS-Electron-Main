@@ -34,7 +34,7 @@
           <label class="field-label">Password</label>
           <input id="login-password" type="password" placeholder="Enter password" autocomplete="current-password" />
           <button class="auth-submit-btn" id="login-btn">Sign in</button>
-          <button type="button" class="auth-submit-btn" id="reset-password-btn">Forgot password?</button>
+          <button type="button" class="auth-link-btn" id="reset-password-btn">Forgot password?</button>
         </div>
 
         <div id="tab-register" class="auth-panel hidden">
@@ -50,8 +50,10 @@
           <p class="field-label">Verify your email</p>
           <p class="field-hint">Open the verification link sent to <strong id="verification-email"></strong>, then return here.</p>
           <button type="button" class="auth-submit-btn" id="check-verification-btn">I've verified my email</button>
-          <button type="button" class="auth-submit-btn" id="resend-verification-btn">Resend email</button>
-          <button type="button" class="auth-submit-btn" id="verification-back-btn">Back to sign in</button>
+          <div class="auth-link-row">
+            <button type="button" class="auth-link-btn" id="resend-verification-btn">Resend email</button>
+            <button type="button" class="auth-link-btn" id="verification-back-btn">Back to sign in</button>
+          </div>
         </div>
       </div>
     </div>
