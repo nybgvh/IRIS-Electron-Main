@@ -1522,14 +1522,16 @@ addImagesBtn.addEventListener("click", async () => {
   const paths = await window.api.pickImages();
   if (!paths || !paths.length) return;
 
-  const res = await window.api.copyImagesToPics(rootDir, speciesName, paths);
-  if (!res || res.error) { alert(`Could not add images: ${res ? res.error : "unknown error"}`); return; }
-
+  // Disabled before the copy so signOutBlocker() also covers the copy.
   addImagesBtn.disabled = true;
   generateBtn.disabled  = true;
-  const run = runVoucherPipeline(rootDir, speciesName);
-  if (res.skipped.length) appendVoucherRawLog(`Already transcribed in this project, not re-added: ${res.skipped.join(", ")}`);
-  try { await run; } finally {
+  try {
+    const res = await window.api.copyImagesToPics(rootDir, speciesName, paths);
+    if (!res || res.error) { alert(`Could not add images: ${res ? res.error : "unknown error"}`); return; }
+    const run = runVoucherPipeline(rootDir, speciesName);
+    if (res.skipped.length) appendVoucherRawLog(`Already transcribed in this project, not re-added: ${res.skipped.join(", ")}`);
+    await run;
+  } finally {
     addImagesBtn.disabled = false;
     generateBtn.disabled  = false;
   }
