@@ -103,15 +103,57 @@ function showFolderPicker(folders) {
   document.getElementById("welcome-open-btn").addEventListener("click", () => document.getElementById("settings-btn").click());
 }
 
+// The main process refuses sign-out while a pipeline runs. GBIF imports and
+// the image copy before a transcription run are renderer-side work that would
+// otherwise finish under the next account, so they block sign-out here too.
+function signOutBlocker() {
+  if (GbifPage.isBusy()) return "Finish or cancel the GBIF import before signing out.";
+  if (createSpeciesBtn.disabled || addImagesBtn.disabled) return "Stop the running pipeline before signing out.";
+  return null;
+}
+
+// Drops what the previous account left on screen, in closed dialogs and in
+// rewritten panels, so the next account starts from a clean window.
+function clearAccountView() {
+  els.welcome.innerHTML = WELCOME_HTML; // showFolderPicker rewrites it with the account's folders
+  document.getElementById("welcome-open-btn").addEventListener("click", () => document.getElementById("settings-btn").click());
+  els.speciesTitle.textContent = "";
+  els.speciesMeta.textContent  = "";
+  els.sectionNav.innerHTML     = "";
+  els.summaryBody.innerHTML    = "";
+  if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+  document.getElementById("map-legend").innerHTML = "";
+  document.getElementById("map-panel").style.display = "none";
+  closeSettings();
+  apiKeyInput.value = "";
+  document.getElementById("output-root-input").value = "";
+  closeNewSpeciesModal();
+  selectedImages = [];
+  closeDeleteModal();
+  closeLangPicker();
+  pendingSpecies = null;
+  closeLightbox();
+  sourcePreview.classList.add("hidden");
+  pipelinePanel.classList.add("hidden");
+  window.api.offPipelineEvent();
+  closeVoucherPanel();
+  GbifPage.reset();
+  ReferencesPage.reset();
+}
+
 document.getElementById("logout-btn").addEventListener("click", async () => {
+  const blocked = signOutBlocker();
+  if (blocked) { alert(blocked); return; }
   const result = await window.api.logout();
   if (result.error) { alert(result.error); return; }
   state.rootDir = null; state.species = []; state.filtered = [];
-  state.active = null; state.summaryText = null;
+  state.active = null; state.summaryText = null; state.summaryData = null;
   state.picsMap = {}; state.specimens = [];
   els.searchInput.disabled = true;
   els.searchInput.value    = "";
   runAllBtn.disabled       = true;
+  newSpeciesBtn.disabled   = true;
+  clearAccountView();
   renderSpeciesList();
   updateStats();
   showWelcome();
@@ -119,8 +161,11 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   if (GbifPage.isMounted()) GbifPage.refresh();
   document.getElementById("app").inert = true;
   authScreen.classList.remove("hidden");
-  document.getElementById("login-username").value = "";
-  document.getElementById("login-password").value = "";
+  document.getElementById("user-badge").textContent = "";
+  ["login-username", "login-password", "reg-username", "reg-password", "reg-confirm"].forEach(id => {
+    document.getElementById(id).value = "";
+  });
+  document.getElementById("verification-email").textContent = "";
   clearAuthError();
   authTabs[0].click();
 });
@@ -171,6 +216,7 @@ const els = {
 if (els.welcomeOpenBtn) {
   els.welcomeOpenBtn.addEventListener("click", () => document.getElementById("settings-btn").click());
 }
+const WELCOME_HTML = els.welcome.innerHTML; // restored on sign-out
 
 // ── Folder management ────────────────────────────────────
 const reloadBtn     = { disabled: false, addEventListener: ()=>{} }; // removed
@@ -1755,7 +1801,7 @@ const GbifPage = (function () {
   const g = {
     container: null, view: null, mounted: false, busy: false,
     currentId: null, onSearch: false, bookmarks: [], menuOpen: false,
-    bulk: { running: false, cancel: false },
+    bulk: { running: false, cancel: false }, prompting: false,
   };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -1967,6 +2013,7 @@ const GbifPage = (function () {
 
   function promptImport(info) {
     return new Promise((resolve) => {
+      g.prompting = true;
       let rootEl = document.getElementById("modal-root");
       if (!rootEl) { rootEl = document.createElement("div"); rootEl.id = "modal-root"; document.body.appendChild(rootEl); }
       const maxN = Math.max(1, info.pending);
@@ -1983,7 +2030,7 @@ const GbifPage = (function () {
           <div class="gbif-dups-ids">${dupIds.map(id => `<span class="dup-id">${esc(id)}</span>`).join("")}</div>
         </div>` : "";
       const onKey = (e) => { if (e.key === "Escape") done(null); };
-      const done = (v) => { document.removeEventListener("keydown", onKey); rootEl.innerHTML = ""; resolve(v); };
+      const done = (v) => { g.prompting = false; document.removeEventListener("keydown", onKey); rootEl.innerHTML = ""; resolve(v); };
 
       rootEl.innerHTML = `
         <div class="modal-backdrop gbif-modal-backdrop" data-backdrop>
@@ -2242,9 +2289,22 @@ const GbifPage = (function () {
   // Shown on tab activation: mount once, then refresh per-root state.
   function show() { mount(); refresh(); }
   function refresh() { if (!g.mounted) return; onNav(viewURL()); loadBookmarks(); }
-  function reset() { /* nothing to tear down; webview persists across sessions */ }
+  // Sign-out: forget the previous account's page state and browsing history.
+  // The persist:gbif session (cookies, bot-block clearance) is kept.
+  function reset() {
+    g.currentId = null; g.onSearch = false; g.bookmarks = [];
+    toggleMenu(false);
+    if (!g.mounted) return;
+    try {
+      g.view.loadURL(HOME).then(() => { try { g.view.clearHistory(); } catch (_) {} }, () => {});
+    } catch (_) { /* webview not ready yet */ }
+  }
 
-  return { show, refresh, reset, isMounted: () => g.mounted };
+  return {
+    show, refresh, reset,
+    isMounted: () => g.mounted,
+    isBusy: () => g.busy || g.bulk.running || g.prompting,
+  };
 })();
 
 // ══════════════════════════════════════════════════════════
@@ -2479,7 +2539,13 @@ const ReferencesPage = (function () {
     render();
   }
 
-  return { mount };
+  // Sign-out: drop the previous account's rows; mount() reloads them.
+  function reset() {
+    r.rows = [];
+    if (r.container) r.container.innerHTML = "";
+  }
+
+  return { mount, reset };
 })();
 
 
