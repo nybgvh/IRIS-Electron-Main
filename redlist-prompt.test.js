@@ -27,14 +27,47 @@ function loadMain() {
 }
 
 const main = loadMain();
+const exception = main.get("REDLIST_HABITAT_EXCEPTION");
+const inference = main.get("REDLIST_HABITAT_INFERENCE");
+const records = [
+  { filename: "a.json", source_image: "a", locality: "Mt. Kenya, 2400 m", habitat: null },
+  { filename: "b.json", source_image: "b", country: "Peru", ocr_text: "Moist forest" },
+];
 const recordsIn = prompt => JSON.parse(prompt.slice(prompt.indexOf("\nRecords:\n") + "\nRecords:\n".length));
+
+test("habitat inference is on by default", () => {
+  assert.equal(main.get("REDLIST_DEFAULTS.inferHabitat"), true);
+});
+
+test("with inference off the prompt has no inference text", () => {
+  const prompt = main.build("Spanish", records, { inferHabitat: false });
+  assert.doesNotMatch(prompt, /HABITAT INFERENCE|ONE exception|Inferred:/);
+  assert.doesNotMatch(prompt, /\{(language|records|habitatException|habitatInference)\}/);
+  assert.match(prompt, /Do not invent information\.\n\nCRITICAL CITATION RULE:/);
+  assert.match(prompt, /\* IUCN Habitat Classification Scheme categories\n\necology:/);
+  assert.match(prompt, /Write the entire output in Spanish\./);
+  assert.deepEqual(recordsIn(prompt), records);
+});
+
+test("with inference on the prompt adds the exception and the inference block only", () => {
+  const on  = main.build("English", records, { inferHabitat: true });
+  const off = main.build("English", records, { inferHabitat: false });
+  assert.ok(on.includes(`Do not invent information.${exception}\n\nCRITICAL CITATION RULE:`));
+  assert.ok(on.includes(`* IUCN Habitat Classification Scheme categories\n${inference}\necology:`));
+  assert.equal(on.split("HABITAT INFERENCE (habitat section only):").length, 2);
+  assert.equal(on.replace(exception, "").replace(inference, ""), off);
+  assert.deepEqual(recordsIn(on), records);
+});
 
 test("dollar sequences and slot names in the records or language stay literal", () => {
   const tricky = [
-    { filename: "c.json", source_image: "c", locality: "$& $' $` $$ $1 $<x>", habitat: "{records} {language}" },
+    { filename: "c.json", source_image: "c", locality: "$& $' $` $$ $1 $<x>", habitat: "{records} {language} {habitatInference}" },
     { filename: "d.json", source_image: "d", additionalText: "price $'5' and $&" },
   ];
-  const prompt = main.build("Fran$&ais {records}", tricky);
-  assert.deepEqual(recordsIn(prompt), tricky);
-  assert.match(prompt, /Write the entire output in Fran\$&ais \{records\}\./);
+  for (const inferHabitat of [true, false]) {
+    const prompt = main.build("Fran$&ais {records}", tricky, { inferHabitat });
+    assert.deepEqual(recordsIn(prompt), tricky);
+    assert.match(prompt, /Write the entire output in Fran\$&ais \{records\}\./);
+    assert.equal(prompt.split("HABITAT INFERENCE (habitat section only):").length, inferHabitat ? 2 : 1);
+  }
 });

@@ -55,6 +55,7 @@ const REDLIST_DEFAULTS = {
   model:     "gemini-3.1-pro-preview",
   apiBase:   "https://generativelanguage.googleapis.com",
   timeoutMs: 300000,
+  inferHabitat: true, // ask Gemini to propose IUCN habitat categories, each marked "Inferred:"
 };
 
 // ── Settings (shared API key) ─────────────────────────────────────────────────
@@ -113,7 +114,8 @@ function buildRedlistConfig(settings) {
 // ── Native Red List summary generation (ports pipeline.py) ────────────────────
 const REDLIST_SECTION_KEYS = ["taxonomy", "geographic_range", "habitat", "ecology", "use_and_trade", "threats"];
 
-// Red List prompt; buildRedlistPrompt fills {language} and {records}.
+// Red List prompt; buildRedlistPrompt fills {language}, {records} and the two
+// habitat inference slots.
 const REDLIST_PROMPT_TEMPLATE = `
 You are extracting Red List assessment information from herbarium specimen OCR records.
 
@@ -121,7 +123,7 @@ LANGUAGE REQUIREMENT — CRITICAL:
 Write the entire output in {language}. All section text, narratives, labels, and any stated
 unavailability must be in {language}. Do not mix languages.
 
-Use only information present in the records. Do not invent information.
+Use only information present in the records. Do not invent information.{habitatException}
 
 CRITICAL CITATION RULE:
 Every specimen filename must be cited individually, each preceded by its own "source_image:" prefix.
@@ -174,7 +176,7 @@ habitat:
 * Habitat descriptions, substrate, vegetation, moisture conditions
 * Habitat patterns and unusual habitats
 * IUCN Habitat Classification Scheme categories
-
+{habitatInference}
 ecology:
 * Growth form, life history, phenology (flowering/fruiting/sterile)
 * Associated vegetation, ecological observations
@@ -194,11 +196,37 @@ Records:
 {records}
 `;
 
+// Habitat inference, in Mehreen's wording. With redlist.inferHabitat off both
+// slots are empty and the prompt is the one used before.
+const REDLIST_HABITAT_EXCEPTION = `
+The ONE exception is the habitat section, where inference is required (see HABITAT INFERENCE below).`;
+const REDLIST_HABITAT_INFERENCE = `
+HABITAT INFERENCE (habitat section only):
+For the sub-criterion "IUCN Habitat Classification Scheme categories" you MUST propose the most likely
+IUCN Habitat Classification Scheme categories (e.g. "1.6 Forest - Subtropical/Tropical Moist Lowland"),
+even when no habitat is stated on any label. Base the prediction on the evidence in the records:
+locality, country, coordinates, elevation, growth form, associated vegetation and any habitat notes.
+Rules for this inference:
+1. Begin each predicted category with the word "Inferred:" so it is clearly separate from facts stated on labels.
+2. After each prediction give the evidence it rests on, with source_image citations where the evidence comes from specific records.
+3. State your confidence (high, medium or low) for each predicted category.
+4. Never present an inferred category as if it were written on a label. Facts stated on labels go in the other
+   habitat sub-criteria, without the "Inferred:" prefix.
+5. Only if the records contain nothing at all that could indicate habitat (no locality, coordinates or elevation),
+   write "No information available from specimen records." for this sub-criterion.
+This inference applies ONLY to the IUCN habitat categories. All other sections must still contain only information present in the records.
+`;
+
 // One pass with a function replacer: "$&", "$'" and the like in the records or
 // the language stay literal, and inserted text is never searched for slots.
-function buildRedlistPrompt(language, records) {
-  const slots = { language, records: JSON.stringify(records, null, 2) };
-  return REDLIST_PROMPT_TEMPLATE.replace(/\{(language|records)\}/g, (_, key) => slots[key]);
+function buildRedlistPrompt(language, records, rl) {
+  const slots = {
+    language,
+    records: JSON.stringify(records, null, 2),
+    habitatException: rl.inferHabitat ? REDLIST_HABITAT_EXCEPTION : "",
+    habitatInference: rl.inferHabitat ? REDLIST_HABITAT_INFERENCE : "",
+  };
+  return REDLIST_PROMPT_TEMPLATE.replace(/\{(language|records|habitatException|habitatInference)\}/g, (_, key) => slots[key]);
 }
 
 function buildRedlistRecords(speciesDir) {
@@ -309,7 +337,7 @@ async function runRedlistNative(rootDir, speciesName, language) {
 
       send({ event: "progress", species: sp, status: "start", message: `Reading ${records.length} specimen records…` });
       send({ event: "progress", species: sp, status: "generating", message: `Sending ${records.length} records to Gemini — this may take a few minutes…` });
-      const prompt = buildRedlistPrompt(lang, records);
+      const prompt = buildRedlistPrompt(lang, records, rl);
 
       const text = await geminiClient.generateJson({
         apiKey: rl.apiKey, model: rl.model, apiBase: rl.apiBase,

@@ -1065,6 +1065,7 @@ const VV_FIELDS = [
 const REDLIST_FIELDS = [
   { key: "model",     label: "Model",        type: "text" },
   { key: "timeoutMs", label: "Timeout (ms)", type: "number" },
+  { key: "inferHabitat", label: "Infer IUCN habitat categories", type: "bool" },
 ];
 
 function renderSettingsFields(container, fields, values, prefix) {
