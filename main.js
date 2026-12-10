@@ -913,10 +913,16 @@ async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
     return { ok: true, folderName, speciesDir, rootDir };
   } catch (err) {
     // Don't leave a half-made species. The name was free above, so the folder
-    // and rows removed here are only the ones this call made.
+    // and rows removed here are only the ones this call made. Once renamed
+    // away, the folder no longer blocks the name, even if it cannot be removed.
     try { db.deleteSpeciesRows(user.id, folderName, rootDir); } catch (_) {}
-    try { fs.rmSync(speciesDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); }
-    catch (rmErr) { console.warn(`[IRIS] Could not remove ${speciesDir}: ${rmErr.message}`); }
+    const removed = removeSpeciesFolder(speciesDir);
+    if (removed.error) {
+      return { error: `${err.message} — a partial folder was left at ${speciesDir}. Delete it in Finder or File Explorer before using this name again.` };
+    }
+    if (removed.leftover) {
+      return { error: `${err.message} — some copied files could not be removed. You can delete this folder yourself: ${removed.leftover}` };
+    }
     return { error: err.message };
   }
 }

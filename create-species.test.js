@@ -167,6 +167,41 @@ test("a failed copy leaves no folder and no row, and the name stays usable", asy
   } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });
 
+test("a failed copy whose folder cannot be removed names that folder", async () => {
+  const stuck = loadMain({ ...fs, renameSync() { throw Object.assign(new Error("EIO: i/o error, rename"), { code: "EIO" }); } });
+  const dirs = makeDirs();
+  try {
+    const result = await stuck.createSpeciesFolder(user, dirs.root, "Quercus rubra",
+      copyAll([...dirs.images, path.join(dirs.src, "missing.jpg")]));
+    const speciesDir = path.join(dirs.root, "Quercus_rubra");
+    assert.match(result.error, /^ENOENT.* — a partial folder was left at /);
+    assert.ok(result.error.includes(speciesDir));
+    assert.deepEqual(fs.readdirSync(dirs.root).sort(), ["Quercus_alba", "Quercus_rubra"]);
+    assert.deepEqual(fakeDb.rows, []);
+    assertOriginalsKept(dirs);
+    assertExistingKept(dirs);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("a failed copy that is renamed but not removed frees the name and is reported", async () => {
+  const rmFails = loadMain({ ...fs, rmSync(p, opts) {
+    if (path.basename(p).startsWith(".deleting-")) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return fs.rmSync(p, opts);
+  } });
+  const dirs = makeDirs();
+  try {
+    const result = await rmFails.createSpeciesFolder(user, dirs.root, "Quercus rubra",
+      copyAll([...dirs.images, path.join(dirs.src, "missing.jpg")]));
+    assert.match(result.error, /^ENOENT.* — some copied files could not be removed\. .*\.deleting-\d+-Quercus_rubra$/);
+    assert.deepEqual(fs.readdirSync(dirs.root).filter(n => !n.startsWith(".")), ["Quercus_alba"]);
+    assert.deepEqual(fakeDb.rows, []);
+    assertOriginalsKept(dirs);
+
+    const again = await rmFails.createSpeciesFolder(user, dirs.root, "Quercus rubra", copyAll(dirs.images));
+    assert.equal(again.ok, true);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
 test("a failed DB write removes the new folder and its row", async () => {
   const dirs = makeDirs();
   try {
