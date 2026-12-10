@@ -825,6 +825,26 @@ handleApp("browse-for-folder", async () => {
 });
 
 // ── IPC: create-species ───────────────────────────────────────────────────────
+// Device names Windows reserves, also with an extension ("CON", "nul.txt").
+const WINDOWS_RESERVED_NAME = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\.|$)/i;
+
+// The folder name for a species display name (trimmed, runs of whitespace
+// become "_"), or { error } when it cannot name a folder directly inside the
+// output root on macOS, Windows and Linux. Names starting with "." or "_" are
+// kept for hidden and app folders such as "_gbif", which folder scans skip.
+function speciesFolderName(displayName) {
+  const name = typeof displayName === "string" ? displayName.trim() : "";
+  if (!name) return { error: "Please enter a species name." };
+  const folderName = name.replace(/\s+/g, "_");
+  if (/[\/\\:*?"<>|\p{Cc}]/u.test(folderName)) {
+    return { error: 'A species name cannot contain / \\ : * ? " < > | or control characters.' };
+  }
+  if (/^[._]/.test(folderName)) return { error: 'A species name cannot start with "." or "_".' };
+  if (/[. ]$/.test(folderName)) return { error: "A species name cannot end with a dot or a space." };
+  if (WINDOWS_RESERVED_NAME.test(folderName)) return { error: `"${name}" is a reserved name on Windows. Please choose another name.` };
+  return { folderName };
+}
+
 // Creates species `displayName` in rootDir: its folder and pics/ folder, the
 // files addFiles(picsDir) puts there, then its DB rows. A name that matches an
 // existing species or folder, in any letter case, is refused before anything
@@ -832,7 +852,9 @@ handleApp("browse-for-folder", async () => {
 // it wrote are removed again and { error } is returned, so addFiles must only
 // copy into picsDir, never move a user's files there.
 async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
-  const folderName = displayName.trim().replace(/\s+/g, "_");
+  const checked = speciesFolderName(displayName);
+  if (checked.error) return checked;
+  const { folderName } = checked;
   const speciesDir = path.join(rootDir, folderName);
   const exists = { error: `"${displayName.trim()}" already exists. Please delete it first before creating a new entry with the same name.` };
 

@@ -50,7 +50,7 @@ function loadMain(fsModule = fs) {
   return context;
 }
 
-const { createSpeciesFolder } = loadMain();
+const { speciesFolderName, createSpeciesFolder } = loadMain();
 const user = { id: 7 };
 
 function makeDirs() {
@@ -78,6 +78,50 @@ function assertOriginalsKept({ src }) {
 function assertExistingKept({ root }) {
   assert.equal(fs.readFileSync(path.join(root, "Quercus_alba", "pics", "q.jpg"), "utf8"), "existing");
 }
+
+test("speciesFolderName derives folder names as before", () => {
+  const cases = {
+    "Carissa spinarum": "Carissa_spinarum",
+    "  Quercus   alba  ": "Quercus_alba",
+    "Quercus alba ": "Quercus_alba",
+    "Quercus\talba": "Quercus_alba",
+    "Quercus × bebbiana": "Quercus_×_bebbiana",
+    "Carissa sp. nov": "Carissa_sp._nov",
+    "Abies-alba": "Abies-alba",
+    "Console": "Console",
+    "Con alba": "Con_alba",
+    "nul x": "nul_x",
+    "COM10": "COM10",
+    "LPT": "LPT",
+    "a_": "a_",
+  };
+  for (const [name, folderName] of Object.entries(cases)) {
+    assert.deepEqual({ ...speciesFolderName(name) }, { folderName }, JSON.stringify(name));
+  }
+});
+
+test("speciesFolderName refuses names that cannot be a species folder", () => {
+  const cases = {
+    empty:    ["", "   ", "\t", null, undefined, 42, ["Quercus"]],
+    chars:    ["a/b", "../x", "a\\b", "..\\x", "C:", "C:\\x", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b",
+               "a\u0000b", "a\u0001", "a\u001fb", "a\u007fb", "a\u009fb", "/etc", "\\\\server\\share"],
+    leading:  [".", "..", "...", ".hidden", "_gbif", "_", ". x", "_Quercus alba"],
+    trailing: ["Carissa sp.", "x.", "x..", "Quercus alba ."],
+    reserved: ["CON", "con", "Prn", "AUX", "nul", "NUL.txt", "con.tar.gz", "COM1", "com9", "COM0", "COM¹",
+               "LPT1", "lpt9.foo", "LPT³"],
+  };
+  const messages = {
+    empty: /enter a species name/, chars: /cannot contain/, leading: /cannot start with/,
+    trailing: /cannot end with/, reserved: /reserved name on Windows/,
+  };
+  for (const [kind, names] of Object.entries(cases)) {
+    for (const name of names) {
+      const result = speciesFolderName(name);
+      assert.equal(result.folderName, undefined, JSON.stringify(name));
+      assert.match(result.error, messages[kind], JSON.stringify(name));
+    }
+  }
+});
 
 test("createSpeciesFolder creates the species as before", async () => {
   const dirs = makeDirs();
@@ -174,5 +218,19 @@ test("a folder in another letter case is refused on case-sensitive file systems 
     }
     assert.deepEqual(made, []);
     assertExistingKept(dirs);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("an invalid name creates nothing", async () => {
+  const dirs = makeDirs();
+  try {
+    const before = fs.readdirSync(dirs.base).sort();
+    for (const name of ["../escaped", "..", ".", "_gbif", "a/b", "CON", "Carissa sp."]) {
+      const result = await createSpeciesFolder(user, dirs.root, name, copyAll(dirs.images));
+      assert.ok(result.error, name);
+    }
+    assert.deepEqual(fs.readdirSync(dirs.base).sort(), before);
+    assert.deepEqual(fs.readdirSync(dirs.root), ["Quercus_alba"]);
+    assert.deepEqual(fakeDb.rows, []);
   } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });
