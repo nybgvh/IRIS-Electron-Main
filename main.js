@@ -815,6 +815,12 @@ async function removeSpeciesFolder(speciesDir, { attempts = 7, delayMs = 300 } =
   return { ok: true };
 }
 
+// How to reach a `leftover` folder from removeSpeciesFolder(). Same wording as
+// leftoverNote() in renderer.js.
+function leftoverNote(dir) {
+  return `You can delete this folder yourself. Finder hides it because its name starts with a dot, so paste this path into Finder's Go > Go to Folder (Cmd+Shift+G) or File Explorer's address bar:\n${dir}`;
+}
+
 // Folder first, then the DB rows, so a failed delete never leaves a folder
 // that the app has forgotten about.
 handleApp("delete-species", async (_e, rootDir, speciesName) => {
@@ -948,7 +954,7 @@ async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
       return { error: `${err.message} — a partial folder was left at ${speciesDir}. Delete it in Finder or File Explorer before using this name again.` };
     }
     if (removed.leftover) {
-      return { error: `${err.message} — some copied files could not be removed. You can delete this folder yourself: ${removed.leftover}` };
+      return { error: `${err.message} — some copied files could not be removed. ${leftoverNote(removed.leftover)}` };
     }
     return { error: err.message };
   }

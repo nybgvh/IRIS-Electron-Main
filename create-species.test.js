@@ -192,7 +192,7 @@ test("a failed copy that is renamed but not removed frees the name and is report
   try {
     const result = await rmFails.createSpeciesFolder(user, dirs.root, "Quercus rubra",
       copyAll([...dirs.images, path.join(dirs.src, "missing.jpg")]));
-    assert.match(result.error, /^ENOENT.* — some copied files could not be removed\. .*\.deleting-\d+-Quercus_rubra$/);
+    assert.match(result.error, /^ENOENT.* — some copied files could not be removed\. .*Go to Folder \(Cmd\+Shift\+G\).*:\n.*\.deleting-\d+-Quercus_rubra$/);
     assert.deepEqual(fs.readdirSync(dirs.root).filter(n => !n.startsWith(".")), ["Quercus_alba"]);
     assert.deepEqual(fakeDb.rows, []);
     assertOriginalsKept(dirs);

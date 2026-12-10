@@ -1531,7 +1531,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
               appendVoucherLog("error", `Could not remove the species: ${res ? res.error : "unknown error"}`);
               return;
             }
-            if (res.leftover) appendVoucherLog("warn", `Some of the species' files could not be removed. You can delete this folder yourself: ${res.leftover}`);
+            if (res.leftover) appendVoucherLog("warn", `Some of the species' files could not be removed. ${leftoverNote(res.leftover)}`);
             state.species  = state.species.filter(s => s.name !== speciesName);
             state.filtered = state.filtered.filter(s => s.name !== speciesName);
             if (state.active === speciesName) {
@@ -1758,6 +1758,12 @@ const deleteConfirmBtn  = document.getElementById("delete-confirm-btn");
 
 let pendingDelete = null; // { name, displayName }
 
+// How to reach the folder a species delete left behind (deleteSpecies()'s
+// `leftover`). Same wording as leftoverNote() in main.js.
+function leftoverNote(dir) {
+  return `You can delete this folder yourself. Finder hides it because its name starts with a dot, so paste this path into Finder's Go > Go to Folder (Cmd+Shift+G) or File Explorer's address bar:\n${dir}`;
+}
+
 function openDeleteModal(sp) {
   pendingDelete = sp;
   deleteSpeciesName.textContent = sp.displayName;
@@ -1811,7 +1817,7 @@ deleteConfirmBtn.addEventListener("click", async () => {
   deleteConfirmBtn.textContent = "Delete permanently";
 
   if (result.leftover) {
-    alert(`The species was deleted, but some of its files could not be removed. You can delete this folder yourself:\n${result.leftover}`);
+    alert(`The species was deleted, but some of its files could not be removed. ${leftoverNote(result.leftover)}`);
   } else if (result.folderUntouched) {
     alert(`"${target.displayName}" was removed from your species list. Its folder was not deleted, because it is missing or is not directly inside the output folder.`);
   }
