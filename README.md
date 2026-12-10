@@ -25,7 +25,7 @@ IRIS streamlines the Red List assessment workflow:
 
 ## Requirements
 
-- [Node.js LTS](https://nodejs.org/) (v18 or higher)
+- [Node.js LTS](https://nodejs.org/) (v24.12 or higher, required by the Firebase SDK)
 - A [Gemini API key](https://aistudio.google.com/)
 
 No Python is required. Transcription and summaries call Gemini directly from the app.
