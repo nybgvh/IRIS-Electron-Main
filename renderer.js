@@ -1124,6 +1124,17 @@ document.getElementById("browse-root-btn").addEventListener("click", async () =>
   if (typeof folder === "string" && folder) document.getElementById("output-root-input").value = folder;
 });
 
+// Registers the species folders in a chosen folder under the signed-in account.
+// Each Firebase account gets its own profile, so data created under the old
+// local login has to be imported once this way.
+document.getElementById("import-folders-btn").addEventListener("click", async () => {
+  const result = await window.api.pickFolder();
+  if (!result) return;
+  if (result.error) { alert(result.error); return; }
+  closeSettings();
+  applyFolderResult(result);
+});
+
 function closeSettings() { settingsModal.classList.add("hidden"); }
 settingsBackdrop.addEventListener("click", closeSettings);
 settingsClose.addEventListener("click", closeSettings);

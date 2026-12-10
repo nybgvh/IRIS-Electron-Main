@@ -564,6 +564,7 @@ handleApp("pick-folder", async () => {
   const user = requireUser();
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory"], title: "Select IRIS Output Folder",
+    defaultPath: loadSettings().outputRoot || undefined,
   });
   if (result.canceled || !result.filePaths.length) return null;
 
