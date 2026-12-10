@@ -173,8 +173,16 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
 });
 
 // auth-current answers { error } while another auth request is in flight (for
-// example after a reload during sign-in); that is not a session.
-window.api.currentUser().then(user => { if (user && !user.error) onLoggedIn(user); });
+// example after a reload during sign-in). Retry until that request settles: it
+// either establishes the session or fails, and the retry then gets the user or null.
+function restoreSession() {
+  window.api.currentUser().then(user => {
+    if (user && user.error) { setTimeout(restoreSession, 500); return; }
+    // Skip if a sign-in through the auth form already completed meanwhile.
+    if (user && !authScreen.classList.contains("hidden")) onLoggedIn(user);
+  });
+}
+restoreSession();
 
 // ── State ────────────────────────────────────────────────
 let state = {
