@@ -27,6 +27,7 @@ IRIS streamlines the Red List assessment workflow:
 
 - [Node.js LTS](https://nodejs.org/) (v24.12 or higher, required by the Firebase SDK)
 - A [Gemini API key](https://aistudio.google.com/)
+- Firebase web app settings for the IRIS project (ask the Firebase project admin) and an internet connection for sign-in
 
 No Python is required. Transcription and summaries call Gemini directly from the app.
 
@@ -49,7 +50,7 @@ IRIS reads `.env` at startup, so restart the app after changing it.
 
 ## First-time Setup
 
-1. Launch the app and register an account
+1. Launch the app and register an account, open the verification link emailed to you, then click **I've verified my email**
 2. Click the ⚙ gear icon → Settings and enter:
    - **Output root folder**  where species data will be stored (e.g. `C:\Users\you\Documents\IRIS\output`)
    - **Gemini API key**  get one at [aistudio.google.com](https://aistudio.google.com)
@@ -98,9 +99,11 @@ npm run dist:win   # NSIS installer (x64)
 
 Icons are read from `assets/icon.icns` and `assets/icon.ico`.
 
+Installers do not bundle `.env` yet, so a packaged build reports "Firebase is not configured" at sign-in until there is a way to deliver the Firebase settings to packaged builds.
+
 ## Data Storage
 
-All data is stored locally on your machine:
+Account sign-in is handled by Firebase Authentication (no passwords are stored locally). All other data is stored locally on your machine:
 - **Database:** `%AppData%\iris-iucn\redlist.db` (Windows) or `~/Library/Application Support/iris-iucn/redlist.db` (Mac)
 - **Settings:** stored alongside the database in `settings.json`
 - **Species data:** in your configured output root folder. Each species folder holds its images (`pics/`), one `.json` per transcribed image, and the summary as `red_list_summary_rd.json` plus a plain-text `red_list_summary_rd.txt`.
