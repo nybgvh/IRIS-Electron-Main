@@ -739,13 +739,56 @@ handleApp("refresh-species", async (_e, rootDir, speciesName) => {
 
 // ── IPC: api-key (shared) ─────────────────────────────────────────────────────
 // ── IPC: delete-species ───────────────────────────────────────────────────────
+// The folder of species `speciesName`, or null unless it is a direct child of
+// rootDir, so a delete never reaches rootDir itself or anything outside it.
+// `p` is the path module (tests pass path.win32).
+function speciesDirIn(rootDir, speciesName, p = path) {
+  if (typeof rootDir !== "string" || typeof speciesName !== "string" || !rootDir || !speciesName) return null;
+  if (p.sep === "\\" && speciesName.includes(":")) return null; // drive or NTFS stream, not a folder name
+  const root = p.resolve(rootDir);
+  const dir  = p.resolve(root, speciesName);
+  return p.dirname(dir) === root && p.basename(dir) === speciesName ? dir : null;
+}
+
+// Deletes a species folder without ever leaving it half deleted. It is first
+// renamed to a hidden sibling: the rename is atomic, and Windows refuses it
+// while a file inside is in use, so a locked folder is left exactly as it was.
+// Returns { ok } (also when the folder was already gone), { ok, leftover } when
+// the renamed folder could not be removed, or { error } when nothing changed.
+function removeSpeciesFolder(speciesDir) {
+  const trashDir = path.join(path.dirname(speciesDir), `.deleting-${Date.now()}-${path.basename(speciesDir)}`);
+  try { fs.renameSync(speciesDir, trashDir); }
+  catch (err) {
+    if (err.code === "ENOENT") return { ok: true };
+    const locked = /^(EPERM|EBUSY|EACCES|ENOTEMPTY)$/.test(err.code);
+    return { error: locked
+      ? `Could not delete the folder because something is using its files. Close File Explorer / Finder windows or image viewers showing it, pause OneDrive syncing for it if applicable, and try again. (${err.code}: ${speciesDir})`
+      : err.message };
+  }
+  // The species is gone for the user now; a failure here only leaves the hidden
+  // folder behind (folder scans skip names that start with ".").
+  try { fs.rmSync(trashDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); }
+  catch (err) {
+    console.warn(`[IRIS] Could not remove ${trashDir}: ${err.message}`);
+    return { ok: true, leftover: trashDir };
+  }
+  return { ok: true };
+}
+
+// Folder first, then the DB rows, so a failed delete never leaves a folder
+// that the app has forgotten about.
 handleApp("delete-species", async (_e, rootDir, speciesName) => {
   try {
     const user       = requireUser();
-    const speciesDir = path.join(rootDir, speciesName);
-    db.deleteSpecies(user.id, speciesName, rootDir);
-    if (fs.existsSync(speciesDir)) fs.rmSync(speciesDir, { recursive: true, force: true });
-    return { ok: true };
+    const speciesDir = speciesDirIn(rootDir, speciesName);
+    if (!speciesDir) return { error: `Not a species folder name: ${speciesName}` };
+    if (!db.getSpeciesByName(user.id, speciesName, rootDir)) return { error: `Species not found: ${speciesName}` };
+    if (!fs.existsSync(rootDir)) return { error: "Output root not set or not found." };
+
+    const removed = removeSpeciesFolder(speciesDir);
+    if (removed.error) return removed;
+    db.deleteSpeciesRows(user.id, speciesName, rootDir);
+    return removed;
   } catch (err) {
     return { error: err.message };
   }

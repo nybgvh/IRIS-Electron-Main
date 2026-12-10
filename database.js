@@ -326,6 +326,24 @@ function deleteSpecies(userId, name, rootDir) {
   run("DELETE FROM species WHERE user_id=? AND name=? AND root_dir=?", [userId, name, rootDir]);
 }
 
+// Deletes a species with its specimens and pics rows, in one transaction.
+// Foreign keys are not enforced, so ON DELETE CASCADE never removes them.
+function deleteSpeciesRows(userId, name, rootDir) {
+  const row = getSpeciesByName(userId, name, rootDir);
+  if (!row) return;
+  db.run("BEGIN TRANSACTION");
+  try {
+    db.run("DELETE FROM specimens WHERE species_id=?", [row.id]);
+    db.run("DELETE FROM pics WHERE species_id=?", [row.id]);
+    db.run("DELETE FROM species WHERE id=?", [row.id]);
+    db.run("COMMIT");
+  } catch (err) {
+    db.run("ROLLBACK");
+    throw err;
+  }
+  persist();
+}
+
 // ── GBIF library ──────────────────────────────────────────────────────────────
 function createGbifSource(rec) {
   run(`INSERT INTO gbif_sources (
@@ -400,7 +418,7 @@ module.exports = {
   upsertSpecies, getAllSpecies, getSpeciesByName, updateSummary, getSummary,
   upsertSpecimens, getSpecimens,
   upsertPics, getPicsMap,
-  deleteSpecies,
+  deleteSpecies, deleteSpeciesRows,
   createGbifSource, findGbifByGbifId, listGbifSources, getGbifSource, removeGbifSource,
   createGbifBookmark, findGbifBookmarkByUrl, findGbifBookmarkById, listGbifBookmarks, removeGbifBookmark,
 };
