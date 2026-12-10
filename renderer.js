@@ -125,7 +125,9 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   authTabs[0].click();
 });
 
-window.api.currentUser().then(user => { if (user) onLoggedIn(user); });
+// auth-current answers { error } while another auth request is in flight (for
+// example after a reload during sign-in); that is not a session.
+window.api.currentUser().then(user => { if (user && !user.error) onLoggedIn(user); });
 
 // ── State ────────────────────────────────────────────────
 let state = {
@@ -457,7 +459,8 @@ function renderMap(specimens) {
 
   if (leafletMap) { leafletMap.remove(); leafletMap = null; }
 
-  if (!specimens || specimens.length === 0) {
+  // readSpecimens answers { error } (not an array) when the request is refused.
+  if (!Array.isArray(specimens) || specimens.length === 0) {
     mapPanel.style.display = "none";
     return;
   }
@@ -1048,6 +1051,10 @@ async function openSettings() {
     window.api.getVvSettings(),
     window.api.getRedlistSettings(),
   ]);
+  // A refused request (no verified session) must not fill the form with
+  // { error } objects that a later Save would write back.
+  const refused = [outputRoot, apiKey, vv, rl].find(r => r && r.error);
+  if (refused) { alert(refused.error); return; }
   document.getElementById("output-root-input").value = outputRoot;
   apiKeyInput.value = apiKey;
   renderSettingsFields(document.getElementById("vv-settings-fields"), VV_FIELDS, vv, "vv");
@@ -1058,7 +1065,7 @@ document.getElementById("settings-btn").addEventListener("click", openSettings);
 
 document.getElementById("browse-root-btn").addEventListener("click", async () => {
   const folder = await window.api.browseForFolder();
-  if (folder) document.getElementById("output-root-input").value = folder;
+  if (typeof folder === "string" && folder) document.getElementById("output-root-input").value = folder;
 });
 
 function closeSettings() { settingsModal.classList.add("hidden"); }
@@ -1070,12 +1077,14 @@ keyToggle.addEventListener("click", () => {
 });
 
 saveKeyBtn.addEventListener("click", async () => {
-  await Promise.all([
+  const results = await Promise.all([
     window.api.setOutputRoot(document.getElementById("output-root-input").value.trim()),
     window.api.setApiKey(apiKeyInput.value.trim()),
     window.api.setVvSettings(collectSettingsFields(VV_FIELDS, "vv")),
     window.api.setRedlistSettings(collectSettingsFields(REDLIST_FIELDS, "rl")),
   ]);
+  const refused = results.find(r => r && r.error);
+  if (refused) { alert(`Could not save settings: ${refused.error}`); return; }
   closeSettings();
   // If output root changed, reload
   if (state.rootDir !== document.getElementById("output-root-input").value.trim()) {
