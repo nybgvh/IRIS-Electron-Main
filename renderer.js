@@ -428,15 +428,29 @@ async function selectSpecies(sp) {
   els.summaryBody.innerHTML = "";
 
   if (!sp.hasSummary) {
-    // Still load specimens for the map
-    const specimens = await window.api.readSpecimens(state.rootDir, sp.name).catch(() => []);
+    // Still load specimens for the map, and count the images not transcribed yet.
+    const rootDir = state.rootDir;
+    const [specimens, pending] = await Promise.all([
+      window.api.readSpecimens(rootDir, sp.name).catch(() => []),
+      window.api.pendingImages(rootDir, sp.name).catch(() => 0),
+    ]);
+    // Another species (or folder) was opened while these loaded.
+    if (state.active !== sp.name || state.rootDir !== rootDir) return;
+    const hasPending = Number.isInteger(pending) && pending > 0;
     renderMap(specimens);
     els.summaryBody.innerHTML = `
       <div class="no-summary-msg">
         <div class="icon">📄</div>
         <p>No <code>red_list_summary_rd.json</code> found for <em>${sp.displayName}</em>.</p>
         <p style="font-size:12px; margin-top:6px;">Run the assessment pipeline to generate a summary.</p>
+        ${hasPending ? `
+        <p><strong>${pending} image${pending !== 1 ? "s" : ""}</strong> not transcribed yet.</p>
+        <button class="cta-btn" id="transcribe-pending-btn">Transcribe labels (Gemini)</button>` : ""}
       </div>`;
+    if (hasPending) {
+      document.getElementById("transcribe-pending-btn")
+        .addEventListener("click", () => transcribePending(rootDir, sp.name));
+    }
     return;
   }
 
@@ -1462,7 +1476,8 @@ function appendVoucherRawLog(message) {
   voucherLog.scrollTop = voucherLog.scrollHeight;
 }
 
-// Core voucher pipeline runner — called from createSpeciesBtn and addImagesBtn.
+// Core voucher pipeline runner — called from createSpeciesBtn, addImagesBtn and
+// the species page's "not transcribed yet" button (transcribePending).
 // When nothing at all is transcribed, the species is deleted only if
 // opts.cleanupOnFail is set (New Species, right after creating it); every other
 // caller keeps the species and its images so the user can try again.
@@ -1592,10 +1607,30 @@ addImagesBtn.addEventListener("click", async () => {
     addImagesBtn.disabled = false;
     generateBtn.disabled  = false;
   }
+  await reloadSpecies(rootDir, speciesName);
+});
 
-  // Show the new specimens in the counts, map and records.
+// The species page's "N images not transcribed yet" button: transcribes the
+// images that have no result yet. A failed run keeps the species and its images.
+async function transcribePending(rootDir, speciesName) {
+  if (createSpeciesBtn.disabled || addImagesBtn.disabled) return; // a run is already starting
+  // Disabled like Add images, so signOutBlocker() also covers this run.
+  addImagesBtn.disabled = true;
+  generateBtn.disabled  = true;
+  try {
+    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false });
+  } finally {
+    addImagesBtn.disabled = false;
+    generateBtn.disabled  = false;
+  }
+  await reloadSpecies(rootDir, speciesName);
+}
+
+// After a transcription run: show the new specimens in the counts, map and
+// records, and re-select the species if it is still the one on screen.
+async function reloadSpecies(rootDir, speciesName) {
   const r  = await window.api.refreshSpecies(rootDir, speciesName);
-  const sp = state.species.find(s => s.name === speciesName);
+  const sp = state.rootDir === rootDir && state.species.find(s => s.name === speciesName);
   if (sp && r && !r.error) {
     sp.specimenCount = r.specimenCount;
     sp.hasSummary    = r.hasSummary;
@@ -1603,7 +1638,7 @@ addImagesBtn.addEventListener("click", async () => {
     updateStats();
     if (state.active === speciesName) selectSpecies(sp);
   }
-});
+}
 
 // "Generate summary now" — hide itself after click so it doesn't linger
 voucherThenSumBtn.addEventListener("click", () => {
