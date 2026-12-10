@@ -24,6 +24,8 @@
       "index.html",
       "style.css",
       "database.js",
+      "auth-service.js",
+      "auth-renderer.js",
       "image-normalize.js",
       "gemini-client.js",
       "vouchervision-client.js",
