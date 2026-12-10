@@ -1,0 +1,178 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const vm = require("node:vm");
+
+// An in-memory stand-in for the species rows of database.js.
+const fakeDb = {
+  rows: [], nextId: 1, failPics: false,
+  reset() { this.rows = []; this.failPics = false; },
+  find(userId, name, rootDir) {
+    return this.rows.find(r => r.user_id === userId && r.name === name && r.root_dir === rootDir);
+  },
+  getAllSpecies(userId, rootDir) { return this.rows.filter(r => r.user_id === userId && r.root_dir === rootDir); },
+  upsertSpecies({ userId, name, displayName, rootDir }) {
+    let row = this.find(userId, name, rootDir);
+    if (!row) this.rows.push(row = { id: this.nextId++, user_id: userId, name, root_dir: rootDir });
+    row.display_name = displayName;
+    return row;
+  },
+  upsertPics(speciesId, picsMap) {
+    if (this.failPics) throw new Error("Database write failed.");
+    this.rows.find(r => r.id === speciesId).pics = picsMap;
+  },
+  deleteSpeciesRows(userId, name, rootDir) {
+    this.rows = this.rows.filter(r => r !== this.find(userId, name, rootDir));
+  },
+};
+
+// Loads main.js with Electron stubbed out (as delete-species.test.js does) to
+// reach its create-species helpers. `fsModule` replaces "fs" in main.js.
+function loadMain(fsModule = fs) {
+  const context = vm.createContext({
+    console: { ...console, warn() {} }, process, __dirname, module: { exports: {} },
+    require(name) {
+      if (name === "electron") return {
+        app: { getPath: () => __dirname, whenReady: () => new Promise(() => {}), on() {} },
+        ipcMain: { handle() {} },
+      };
+      if (name === "dotenv") return { config() {} };
+      if (name === "fs") return fsModule;
+      if (name === "./database") return fakeDb;
+      if (name === "./image-normalize") return { preferForDisplay: current => !current };
+      if (name.startsWith("./")) return {};
+      return require(name);
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "main.js"), "utf8"), context);
+  return context;
+}
+
+const { createSpeciesFolder } = loadMain();
+const user = { id: 7 };
+
+function makeDirs() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "iris-create-"));
+  const root = path.join(base, "IRIS");
+  const src  = path.join(base, "originals");
+  fs.mkdirSync(path.join(root, "Quercus_alba", "pics"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Quercus_alba", "pics", "q.jpg"), "existing");
+  fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, "a.jpg"), "image a");
+  fs.writeFileSync(path.join(src, "b.jpg"), "image b");
+  fakeDb.reset();
+  return { base, root, src, images: [path.join(src, "a.jpg"), path.join(src, "b.jpg")] };
+}
+
+const copyAll = paths => async picsDir => {
+  for (const p of paths) fs.copyFileSync(p, path.join(picsDir, path.basename(p)));
+};
+
+function assertOriginalsKept({ src }) {
+  assert.deepEqual(fs.readdirSync(src).sort(), ["a.jpg", "b.jpg"]);
+  assert.equal(fs.readFileSync(path.join(src, "a.jpg"), "utf8"), "image a");
+}
+
+function assertExistingKept({ root }) {
+  assert.equal(fs.readFileSync(path.join(root, "Quercus_alba", "pics", "q.jpg"), "utf8"), "existing");
+}
+
+test("createSpeciesFolder creates the species as before", async () => {
+  const dirs = makeDirs();
+  try {
+    const result = await createSpeciesFolder(user, dirs.root, "  Quercus rubra ", copyAll(dirs.images));
+    const speciesDir = path.join(dirs.root, "Quercus_rubra");
+    assert.deepEqual({ ...result }, { ok: true, folderName: "Quercus_rubra", speciesDir, rootDir: dirs.root });
+    assert.deepEqual(fs.readdirSync(speciesDir), ["pics"]);
+    assert.deepEqual(fs.readdirSync(path.join(speciesDir, "pics")).sort(), ["a.jpg", "b.jpg"]);
+    assert.equal(fakeDb.rows.length, 1);
+    const row = fakeDb.rows[0];
+    assert.deepEqual([row.user_id, row.name, row.display_name, row.root_dir], [7, "Quercus_rubra", "Quercus rubra", dirs.root]);
+    assert.deepEqual(Object.keys(row.pics).sort(), ["a", "b"]);
+    assertOriginalsKept(dirs);
+    assertExistingKept(dirs);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("createSpeciesFolder creates a missing output root, as before", async () => {
+  const dirs = makeDirs();
+  try {
+    const root = path.join(dirs.base, "new", "root");
+    const result = await createSpeciesFolder(user, root, "Quercus rubra", copyAll(dirs.images));
+    assert.equal(result.ok, true);
+    assert.deepEqual(fs.readdirSync(path.join(root, "Quercus_rubra", "pics")).sort(), ["a.jpg", "b.jpg"]);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("a failed copy leaves no folder and no row, and the name stays usable", async () => {
+  const dirs = makeDirs();
+  try {
+    const before = fs.readdirSync(dirs.root).sort();
+    const result = await createSpeciesFolder(user, dirs.root, "Quercus rubra",
+      copyAll([...dirs.images, path.join(dirs.src, "missing.jpg")]));
+    assert.match(result.error, /ENOENT/);
+    assert.deepEqual(fs.readdirSync(dirs.root).sort(), before);
+    assert.deepEqual(fakeDb.rows, []);
+    assertOriginalsKept(dirs);
+    assertExistingKept(dirs);
+
+    const again = await createSpeciesFolder(user, dirs.root, "Quercus rubra", copyAll(dirs.images));
+    assert.equal(again.ok, true);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("a failed DB write removes the new folder and its row", async () => {
+  const dirs = makeDirs();
+  try {
+    fakeDb.failPics = true;
+    const result = await createSpeciesFolder(user, dirs.root, "Quercus rubra", copyAll(dirs.images));
+    assert.deepEqual({ ...result }, { error: "Database write failed." });
+    assert.deepEqual(fs.readdirSync(dirs.root), ["Quercus_alba"]);
+    assert.deepEqual(fakeDb.rows, []);
+    assertOriginalsKept(dirs);
+    assertExistingKept(dirs);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("existing species and folders are refused in any letter case and left alone", async () => {
+  const dirs = makeDirs();
+  try {
+    fakeDb.upsertSpecies({ userId: 7, name: "Carissa_spinarum", displayName: "Carissa spinarum", rootDir: dirs.root });
+    let called = false;
+    const addFiles = async () => { called = true; };
+    for (const name of ["Quercus alba", "quercus alba", "QUERCUS_ALBA", "carissa spinarum", "Carissa spinarum"]) {
+      const result = await createSpeciesFolder(user, dirs.root, name, addFiles);
+      assert.match(result.error, /already exists/, name);
+    }
+    assert.equal(called, false);
+    assert.deepEqual(fs.readdirSync(dirs.root), ["Quercus_alba"]);
+    assert.equal(fakeDb.rows.length, 1);
+    assertExistingKept(dirs);
+
+    // Another user's row or another root does not block the name.
+    const other = await createSpeciesFolder({ id: 8 }, dirs.root, "Carissa spinarum", copyAll(dirs.images));
+    assert.equal(other.ok, true);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test("a folder in another letter case is refused on case-sensitive file systems too", async () => {
+  // Make existsSync case-sensitive, as on Linux, and record folder creation.
+  const made = [];
+  const linuxFs = {
+    ...fs,
+    existsSync: p => { try { return fs.readdirSync(path.dirname(p)).includes(path.basename(p)); } catch (_) { return false; } },
+    mkdirSync: (p, ...rest) => { made.push(p); return fs.mkdirSync(p, ...rest); },
+  };
+  const linux = loadMain(linuxFs);
+  const dirs = makeDirs();
+  try {
+    for (const name of ["quercus alba", "QUERCUS ALBA", "Quercus Alba"]) {
+      const result = await linux.createSpeciesFolder(user, dirs.root, name, copyAll(dirs.images));
+      assert.match(result.error, /already exists/, name);
+    }
+    assert.deepEqual(made, []);
+    assertExistingKept(dirs);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});

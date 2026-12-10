@@ -825,6 +825,53 @@ handleApp("browse-for-folder", async () => {
 });
 
 // ── IPC: create-species ───────────────────────────────────────────────────────
+// Creates species `displayName` in rootDir: its folder and pics/ folder, the
+// files addFiles(picsDir) puts there, then its DB rows. A name that matches an
+// existing species or folder, in any letter case, is refused before anything
+// is created. On any later failure the folder this call created and any row
+// it wrote are removed again and { error } is returned, so addFiles must only
+// copy into picsDir, never move a user's files there.
+async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
+  const folderName = displayName.trim().replace(/\s+/g, "_");
+  const speciesDir = path.join(rootDir, folderName);
+  const exists = { error: `"${displayName.trim()}" already exists. Please delete it first before creating a new entry with the same name.` };
+
+  // Case-insensitive, so case-sensitive file systems (Linux) never get two
+  // species that differ only in letter case.
+  const key   = n => n.normalize("NFC").toLowerCase();
+  const taken = n => key(n) === key(folderName);
+  if (db.getAllSpecies(user.id, rootDir).some(r => taken(r.name)) || fs.existsSync(speciesDir)
+      || (fs.existsSync(rootDir) && fs.readdirSync(rootDir).some(taken))) return exists;
+
+  fs.mkdirSync(rootDir, { recursive: true });
+  // Not recursive, so it throws unless this call creates the folder.
+  try { fs.mkdirSync(speciesDir); }
+  catch (err) { if (err.code === "EEXIST") return exists; throw err; }
+
+  try {
+    const picsDir = path.join(speciesDir, "pics");
+    fs.mkdirSync(picsDir);
+    await addFiles(picsDir);
+    const row = db.upsertSpecies({
+      userId: user.id,
+      name: folderName,
+      displayName: displayName.trim(),
+      rootDir,
+      specimenCount: 0,
+      hasSummary: false,
+    });
+    db.upsertPics(row.id, scanPics(rootDir, folderName));
+    return { ok: true, folderName, speciesDir, rootDir };
+  } catch (err) {
+    // Don't leave a half-made species. The name was free above, so the folder
+    // and rows removed here are only the ones this call made.
+    try { db.deleteSpeciesRows(user.id, folderName, rootDir); } catch (_) {}
+    try { fs.rmSync(speciesDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); }
+    catch (rmErr) { console.warn(`[IRIS] Could not remove ${speciesDir}: ${rmErr.message}`); }
+    return { error: err.message };
+  }
+}
+
 handleApp("create-species", async (_e, speciesName, imagePaths) => {
   try {
     const user       = requireUser();
@@ -832,36 +879,11 @@ handleApp("create-species", async (_e, speciesName, imagePaths) => {
     const outputRoot = settings.outputRoot;
     if (!outputRoot) return { error: "No output root folder set. Add it in Settings." };
 
-    const folderName = speciesName.trim().replace(/\s+/g, "_");
-    const speciesDir = path.join(outputRoot, folderName);
-
-    // Check for duplicate — folder exists on disk or already in DB
-    const existingRow = db.getSpeciesByName(user.id, folderName, outputRoot);
-    if (existingRow || fs.existsSync(speciesDir)) {
-      return { error: `"${speciesName.trim()}" already exists. Please delete it first before creating a new entry with the same name.` };
-    }
-
-    const picsDir = path.join(speciesDir, "pics");
-    fs.mkdirSync(picsDir, { recursive: true });
-
-    // Copy images
-    for (const src of imagePaths) {
-      fs.copyFileSync(src, path.join(picsDir, path.basename(src)));
-    }
-
-    // Register in DB
-    const row = db.upsertSpecies({
-      userId: user.id,
-      name: folderName,
-      displayName: speciesName.trim(),
-      rootDir: outputRoot,
-      specimenCount: 0,
-      hasSummary: false,
+    return await createSpeciesFolder(user, outputRoot, speciesName, async picsDir => {
+      for (const src of imagePaths) {
+        fs.copyFileSync(src, path.join(picsDir, path.basename(src)));
+      }
     });
-
-    db.upsertPics(row.id, scanPics(outputRoot, folderName));
-
-    return { ok: true, folderName, speciesDir, rootDir: outputRoot };
   } catch (err) {
     return { error: err.message };
   }
