@@ -113,7 +113,7 @@ Installers do not bundle `.env` yet, so a packaged build reports "Firebase is no
 
 ## Data Storage
 
-Account sign-in is handled by Firebase Authentication (no passwords are stored locally). All other data is stored locally on your machine:
+Account sign-in is handled by Firebase Authentication, and Firebase account passwords are never stored locally. If this machine used the earlier local username/password login, `redlist.db` still holds those old accounts' bcrypt password hashes in the `users` table. All other data is stored locally on your machine:
 - **Database:** `%AppData%\iris-iucn\redlist.db` (Windows) or `~/Library/Application Support/iris-iucn/redlist.db` (Mac)
 - **Settings:** stored alongside the database in `settings.json`
 - **Species data:** in your configured output root folder. Each species folder holds its images (`pics/`), one `.json` per transcribed image, and the summary as `red_list_summary_rd.json` plus a plain-text `red_list_summary_rd.txt`.
