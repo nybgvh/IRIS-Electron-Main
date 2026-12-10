@@ -30,6 +30,9 @@ const { clearAuthError } = window.IrisAuth.init(onLoggedIn);
 
 function onLoggedIn(user) {
   authScreen.classList.add("hidden");
+  // The app stays inert behind the auth screen until a verified sign-in, so
+  // keyboard focus cannot reach its controls (and their IPC calls) before then.
+  document.getElementById("app").inert = false;
   document.getElementById("user-badge").textContent = user.email;
   autoLoadLastFolder();
 }
@@ -114,6 +117,7 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   showWelcome();
   showTab("species");
   if (GbifPage.isMounted()) GbifPage.refresh();
+  document.getElementById("app").inert = true;
   authScreen.classList.remove("hidden");
   document.getElementById("login-username").value = "";
   document.getElementById("login-password").value = "";
