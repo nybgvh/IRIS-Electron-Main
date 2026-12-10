@@ -812,11 +812,20 @@ async function removeSpeciesFolder(speciesDir, { attempts = 7, delayMs = 300 } =
 // that the app has forgotten about.
 handleApp("delete-species", async (_e, rootDir, speciesName) => {
   try {
-    const user       = requireUser();
-    const speciesDir = speciesDirIn(rootDir, speciesName);
-    if (!speciesDir) return { error: `Not a species folder name: ${speciesName}` };
+    const user = requireUser();
+    if (typeof rootDir !== "string" || typeof speciesName !== "string" || !rootDir || !speciesName) {
+      return { error: `Not a species folder name: ${speciesName}` };
+    }
     if (!db.getSpeciesByName(user.id, speciesName, rootDir)) return { error: `Species not found: ${speciesName}` };
-    if (!fs.existsSync(rootDir)) return { error: "Output root not set or not found." };
+
+    // A name that is not one folder directly in rootDir (older versions
+    // allowed "/"), or an output root that is gone: forget the species
+    // without touching the disk.
+    const speciesDir = speciesDirIn(rootDir, speciesName);
+    if (!speciesDir || !fs.existsSync(rootDir)) {
+      db.deleteSpeciesRows(user.id, speciesName, rootDir);
+      return { ok: true, folderUntouched: true };
+    }
 
     const removed = await removeSpeciesFolder(speciesDir);
     if (removed.error) return removed;

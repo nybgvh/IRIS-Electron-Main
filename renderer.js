@@ -1825,6 +1825,8 @@ deleteConfirmBtn.addEventListener("click", async () => {
 
   if (result.leftover) {
     alert(`The species was deleted, but some of its files could not be removed. You can delete this folder yourself:\n${result.leftover}`);
+  } else if (result.folderUntouched) {
+    alert(`"${target.displayName}" was removed from your species list. Its folder was not deleted, because it is missing or is not directly inside the output folder.`);
   }
 });
 
