@@ -2301,16 +2301,7 @@ const GbifPage = (function () {
   // Shown on tab activation: mount once, then refresh per-root state.
   function show() { mount(); refresh(); }
   function refresh() { if (!g.mounted) return; onNav(viewURL()); loadBookmarks(); }
-  // Sign-out: forget the previous account's page state and browsing history.
-  // The persist:gbif session (cookies, bot-block clearance) is kept.
-  function reset() {
-    g.currentId = null; g.onSearch = false; g.bookmarks = [];
-    toggleMenu(false);
-    if (!g.mounted) return;
-    try {
-      g.view.loadURL(HOME).then(() => { try { g.view.clearHistory(); } catch (_) {} }, () => {});
-    } catch (_) { /* webview not ready yet */ }
-  }
+  function reset() { /* nothing to tear down; webview persists across sessions */ }
 
   return {
     show, refresh, reset,
