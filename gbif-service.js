@@ -283,7 +283,8 @@ async function enumerateSearch(user, rootDir, searchUrl, opts = {}) {
       out.push({ gbif_id: String(occ.key), image_url: img, scientific_name: occ.scientificName || null });
       if (out.length >= max) break;
     }
-    endOfRecords = !!page.endOfRecords;
+    // An empty page also ends the search, in case endOfRecords is never set.
+    endOfRecords = !!page.endOfRecords || !(page.results || []).length;
     offset += ENUM_PAGE;
   }
   const existing = new Set(db.listGbifSources(user.id, root).map(r => String(r.gbif_id)));
