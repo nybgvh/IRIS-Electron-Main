@@ -511,6 +511,14 @@ function scanPics(rootDir, speciesName) {
   return map;
 }
 
+// How many images in pics/ have no transcription result (<stem>.json) yet, i.e.
+// what the next transcription run would process. Only reads the folder.
+function countPendingImages(rootDir, speciesName) {
+  const speciesDir = path.join(rootDir, speciesName);
+  return Object.keys(scanPics(rootDir, speciesName))
+    .filter(stem => !fs.existsSync(path.join(speciesDir, `${stem}.json`))).length;
+}
+
 function scanSpecimens(rootDir, speciesName) {
   const dirPath = path.join(rootDir, speciesName);
   const specimens = [];
@@ -704,6 +712,18 @@ handleApp("resolve-pics", async (_e, rootDir, speciesName) => {
     if (!row) return {};
     return db.getPicsMap(row.id);
   } catch (err) { return {}; }
+});
+
+// ── IPC: pending-images ───────────────────────────────────────────────────────
+// Number of the species' images not transcribed yet. Read-only (refresh-species
+// rewrites the species' rows), so it is cheap enough to call on every selection.
+handleApp("pending-images", async (_e, rootDir, speciesName) => {
+  try {
+    const user = requireUser();
+    if (!speciesDirIn(rootDir, speciesName)) return 0;
+    if (!db.getSpeciesByName(user.id, speciesName, rootDir)) return 0;
+    return countPendingImages(rootDir, speciesName);
+  } catch (err) { return 0; }
 });
 
 // ── IPC: refresh-species ──────────────────────────────────────────────────────

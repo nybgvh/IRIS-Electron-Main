@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("api", {
   resolvePics:     (r, s)   => ipcRenderer.invoke("resolve-pics", r, s),
   readSpecimens:   (r, s)   => ipcRenderer.invoke("read-specimens", r, s),
   refreshSpecies:  (r, s)   => ipcRenderer.invoke("refresh-species", r, s),
+  pendingImages:   (r, s)   => ipcRenderer.invoke("pending-images", r, s),
 
   // API key & credentials
   getOutputRoot:      ()        => ipcRenderer.invoke("get-output-root"),
