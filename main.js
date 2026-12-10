@@ -13,7 +13,7 @@ const geminiClient = require("./gemini-client");
 
 let mainWindow;
 let activeRun   = null; // { type, cancel, controller } while a native pipeline runs
-let currentUser = null; // { id, username } while logged in
+let currentUser = null; // { id, uid, email, username, emailVerified } while signed in
 
 // ── VoucherVisionGO settings ──────────────────────────────────────────────────
 // Prefilled with the experimental IRIS_Electron settings (see its .env.example).
@@ -719,7 +719,7 @@ handleApp("set-redlist-settings", (_e, partial) => {
   saveSettings(s); return true;
 });
 
-// ── IPC: browse-for-folder (generic folder picker, no auth required) ──────────
+// ── IPC: browse-for-folder (generic folder picker) ────────────────────────────
 handleApp("browse-for-folder", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory"], title: "Select folder",
