@@ -182,4 +182,17 @@ function friendlyGeminiError(err, { model, filename } = {}) {
   return filename ? `Failed ${filename}: ${raw.slice(0, 120)}` : `Gemini API error: ${raw.slice(0, 150)}`;
 }
 
-module.exports = { generateContent, generateJson, friendlyGeminiError, DEFAULT_API_BASE, DEFAULT_API_VERSION };
+// The raw error text behind a friendly message, for a muted log line: at most
+// 200 characters on one line, with anything that looks like an API key removed
+// (a key= query parameter, a Google "AIza…" key, or any of `secrets`).
+function errorDetail(err, secrets = []) {
+  let s = String((err && err.message) || err || "");
+  for (const k of secrets) if (k && String(k).length >= 8) s = s.split(String(k)).join("[redacted]");
+  return s
+    .replace(/(key=)[^\s&#"'<>]+/gi, "$1[redacted]")
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]")
+    .replace(/\s+/g, " ").trim()
+    .slice(0, 200);
+}
+
+module.exports = { generateContent, generateJson, friendlyGeminiError, errorDetail, DEFAULT_API_BASE, DEFAULT_API_VERSION };

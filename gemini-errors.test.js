@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { friendlyGeminiError } = require("./gemini-client");
+const { friendlyGeminiError, errorDetail } = require("./gemini-client");
 
 // Errors shaped like the ones generateContent throws ("Gemini <status> <STATUS>: <message>").
 const apiError = (status, apiStatus, message) =>
@@ -74,4 +74,49 @@ test("the other mappings are unchanged", () => {
     "Gemini API error: Gemini returned no text content (finishReason: SAFETY).",
     "Failed a.jpg: Gemini returned no text content (finishReason: SAFETY).",
   ]);
+});
+
+// A made-up key in Google's format ("AIza" + 35 characters).
+const KEY = "AIzaSyD-fake_Key0123456789abcdefghijklm";
+
+test("the raw detail keeps the service's message on one line", () => {
+  assert.equal(
+    errorDetail(apiError(503, "UNAVAILABLE", "The model is overloaded.\n  Please try again later.")),
+    "Gemini 503 UNAVAILABLE: The model is overloaded. Please try again later.",
+  );
+  assert.equal(errorDetail("plain text"), "plain text");
+  assert.equal(errorDetail(null), "");
+  assert.equal(errorDetail(new Error("x".repeat(500))).length, 200);
+});
+
+test("the raw detail never contains an API key", () => {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/m:generateContent?key=${KEY}`;
+  for (const message of [
+    `request to ${url} failed`,
+    `request to ${url}&alt=json failed`,
+    `bad api_key=${KEY}`,
+    `{"key": "${KEY}"}`,
+    `Bearer ${KEY}`,
+  ]) {
+    const out = errorDetail(new Error(message));
+    assert.ok(!out.includes("AIza"), out);
+    assert.ok(out.includes("[redacted]"), out);
+  }
+  assert.equal(errorDetail(new Error(`request to ${url}&alt=json failed`)),
+    "request to https://generativelanguage.googleapis.com/v1beta/models/m:generateContent?key=[redacted]&alt=json failed");
+  assert.equal(errorDetail(new Error("key=abc123")), "key=[redacted]");
+});
+
+test("the raw detail removes the configured keys and tokens wherever they appear", () => {
+  const token = "vv-token-0123456789";
+  const out = errorDetail(new Error(`server echoed ${token} and ${KEY}`), [KEY, token, "", null]);
+  assert.equal(out, "server echoed [redacted] and [redacted]");
+});
+
+test("a key cut by the 200-character limit is removed before the cut", () => {
+  const out = errorDetail(new Error(`${"x".repeat(190)} ${KEY}`));
+  assert.ok(!out.includes("AIza"), out);
+  assert.ok(out.length <= 200);
+  const out2 = errorDetail(new Error(`${"x".repeat(190)} key=${KEY}`));
+  assert.ok(!/key=AIza/.test(out2), out2);
 });

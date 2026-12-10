@@ -1166,7 +1166,11 @@ async function runVoucherNative(rootDir, speciesName) {
       } catch (err) {
         if (run.cancel) break;
         fail++;
-        send({ event: "progress", status: "warn", message: geminiClient.friendlyGeminiError(err, { model: vv.llmModel, filename: img }), current: finished(), total });
+        const message = geminiClient.friendlyGeminiError(err, { model: vv.llmModel, filename: img });
+        send({ event: "progress", status: "warn", message, current: finished(), total });
+        // The service's own words, muted under the friendly line (keys removed).
+        const detail = geminiClient.errorDetail(err, [vv.geminiApiKey, vv.apiKey]);
+        if (detail && !message.includes(detail)) send({ event: "log", message: detail });
       }
     }
   };
