@@ -1514,20 +1514,10 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
 
         if (msg.cleanup && !opts.cleanupOnFail) {
           // Nothing transcribed, but the species existed before this run: keep it
-          // and its images.
+          // and its images. The caller's reloadSpecies() refreshes and re-selects it.
           voucherTitle.textContent  = "Transcription failed";
           voucherStatus.textContent = "No specimens were transcribed. The images were kept — open the species to try again.";
           voucherThenSumBtn.classList.add("hidden");
-          window.api.refreshSpecies(rootDir, speciesName).then(result => {
-            const sp = state.species.find(s => s.name === speciesName);
-            if (sp && result && !result.error) {
-              sp.specimenCount = result.specimenCount;
-              sp.hasSummary    = result.hasSummary;
-              renderSpeciesList();
-              updateStats();
-              if (state.active === speciesName && state.rootDir === rootDir) selectSpecies(sp);
-            }
-          });
         } else if (msg.cleanup) {
           // Nothing transcribed in a species just created — delete it from DB and disk
           voucherTitle.textContent  = "Transcription failed";
