@@ -229,7 +229,9 @@ function buildRedlistPrompt(language, records, rl) {
   return REDLIST_PROMPT_TEMPLATE.replace(/\{(language|records|habitatException|habitatInference)\}/g, (_, key) => slots[key]);
 }
 
-function buildRedlistRecords(speciesDir) {
+// onUnreadable(file, reason) is called for each JSON file that cannot be read
+// or parsed; that file is left out of the records.
+function buildRedlistRecords(speciesDir, onUnreadable) {
   const files = fs.readdirSync(speciesDir)
     .filter(f => f.endsWith(".json") && f !== "red_list_summary_rd.json" && !f.startsWith("_"));
   const records = [];
@@ -255,7 +257,9 @@ function buildRedlistRecords(speciesDir) {
         additionalText:           fmt.additionalText ?? null,
         ocr_text:                 data.ocr ?? null,
       });
-    } catch (_) { /* skip unreadable */ }
+    } catch (err) {
+      if (onUnreadable) onUnreadable(f, err.message);
+    }
   }
   return records;
 }
@@ -333,7 +337,8 @@ async function runRedlistNative(rootDir, speciesName, language) {
     if (run.cancel) break;
     const speciesDir = path.join(rootDir, sp);
     try {
-      const records = buildRedlistRecords(speciesDir);
+      const records = buildRedlistRecords(speciesDir, (f, reason) =>
+        send({ event: "progress", species: sp, status: "warn", message: `Could not read ${f}: ${reason}` }));
       if (!records.length) { send({ event: "progress", species: sp, status: "skip", message: "No JSON specimen files found" }); failed++; continue; }
 
       send({ event: "progress", species: sp, status: "start", message: `Reading ${records.length} specimen records…` });

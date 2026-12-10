@@ -71,3 +71,24 @@ test("dollar sequences and slot names in the records or language stay literal", 
     assert.equal(prompt.split("HABITAT INFERENCE (habitat section only):").length, inferHabitat ? 2 : 1);
   }
 });
+
+test("records skip files that cannot be read or parsed and report each one", () => {
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iris-redlist-"));
+  try {
+    fs.writeFileSync(path.join(dir, "good.json"), JSON.stringify({ formatted_json: { country: "Peru" }, ocr: "text" }));
+    fs.writeFileSync(path.join(dir, "broken.json"), "{ not json");
+    fs.writeFileSync(path.join(dir, "null.json"), "null");
+    fs.writeFileSync(path.join(dir, "_debug.json"), "{ not json");
+    fs.writeFileSync(path.join(dir, "red_list_summary_rd.json"), "{ not json");
+    const unreadable = [];
+    const built = main.get("buildRedlistRecords")(dir, (f, reason) => unreadable.push([f, reason]));
+    assert.deepEqual(Array.from(built, r => [r.filename, r.country, r.ocr_text]), [["good.json", "Peru", "text"]]);
+    assert.deepEqual(unreadable.map(([f]) => f).sort(), ["broken.json", "null.json"]);
+    for (const [, reason] of unreadable) assert.ok(typeof reason === "string" && reason.length > 0);
+    // Without a callback the unreadable files are still left out.
+    assert.equal(main.get("buildRedlistRecords")(dir).length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
