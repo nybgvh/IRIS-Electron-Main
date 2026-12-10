@@ -103,6 +103,17 @@ test("removeSpeciesFolder changes nothing when the folder cannot be renamed", { 
   }
 });
 
+test("removeSpeciesFolder deletes a folder whose name is near the 255-byte limit", async () => {
+  const root = makeRoot();
+  try {
+    for (const name of ["Quercus_" + "a".repeat(240), "Quercus_" + "é".repeat(120)]) {
+      fs.mkdirSync(path.join(root, name, "pics"), { recursive: true });
+      assert.deepEqual({ ...await removeSpeciesFolder(path.join(root, name)) }, { ok: true }, name);
+    }
+    assert.deepEqual(fs.readdirSync(root).sort(), ["Quercus_alba", "Quercus_rubra"]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("removeSpeciesFolder retries a folder that is locked for a moment", async () => {
   const root = makeRoot();
   let renames = 0;

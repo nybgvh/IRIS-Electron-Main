@@ -788,7 +788,10 @@ function speciesDirIn(rootDir, speciesName, p = path) {
 // { ok, leftover } when the renamed folder could not be removed (the caller
 // reports its path), or { error } when nothing changed.
 async function removeSpeciesFolder(speciesDir, { attempts = 7, delayMs = 300 } = {}) {
-  const trashDir = path.join(path.dirname(speciesDir), `.deleting-${Date.now()}-${path.basename(speciesDir)}`);
+  // At most 50 code points of the name (200 UTF-8 bytes), so the trash name
+  // fits every file system's 255-byte name limit however long the name is.
+  const tag = Array.from(path.basename(speciesDir)).slice(0, 50).join("").replace(/[. ]+$/, "");
+  const trashDir = path.join(path.dirname(speciesDir), `.deleting-${Date.now()}-${tag}`);
   for (let attempt = 1; ; attempt++) {
     try { fs.renameSync(speciesDir, trashDir); break; }
     catch (err) {
