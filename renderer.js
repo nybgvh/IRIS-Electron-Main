@@ -1540,6 +1540,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
               appendVoucherLog("error", `Could not remove the species: ${res ? res.error : "unknown error"}`);
               return;
             }
+            if (res.leftover) appendVoucherLog("warn", `Some of the species' files could not be removed. You can delete this folder yourself: ${res.leftover}`);
             state.species  = state.species.filter(s => s.name !== speciesName);
             state.filtered = state.filtered.filter(s => s.name !== speciesName);
             if (state.active === speciesName) {
@@ -1818,6 +1819,10 @@ deleteConfirmBtn.addEventListener("click", async () => {
   updateStats();
   deleteConfirmBtn.disabled = false;
   deleteConfirmBtn.textContent = "Delete permanently";
+
+  if (result.leftover) {
+    alert(`The species was deleted, but some of its files could not be removed. You can delete this folder yourself:\n${result.leftover}`);
+  }
 });
 
 // ── Toast ─────────────────────────────────────────────────

@@ -776,10 +776,12 @@ function speciesDirIn(rootDir, speciesName, p = path) {
 }
 
 // Deletes a species folder without ever leaving it half deleted. It is first
-// renamed to a hidden sibling: the rename is atomic, and Windows refuses it
-// while a file inside is in use, so a locked folder is left exactly as it was.
-// Returns { ok } (also when the folder was already gone), { ok, leftover } when
-// the renamed folder could not be removed, or { error } when nothing changed.
+// renamed to a dot-prefixed sibling, which the app's folder scans skip (Finder
+// hides it; Windows Explorer does not). The rename is atomic, and Windows
+// refuses it while a file inside is in use, so a locked folder is left exactly
+// as it was. Returns { ok } (also when the folder was already gone),
+// { ok, leftover } when the renamed folder could not be removed (the caller
+// reports its path), or { error } when nothing changed.
 function removeSpeciesFolder(speciesDir) {
   const trashDir = path.join(path.dirname(speciesDir), `.deleting-${Date.now()}-${path.basename(speciesDir)}`);
   try { fs.renameSync(speciesDir, trashDir); }
@@ -790,8 +792,8 @@ function removeSpeciesFolder(speciesDir) {
       ? `Could not delete the folder because something is using its files. Close File Explorer / Finder windows or image viewers showing it, pause OneDrive syncing for it if applicable, and try again. (${err.code}: ${speciesDir})`
       : err.message };
   }
-  // The species is gone for the user now; a failure here only leaves the hidden
-  // folder behind (folder scans skip names that start with ".").
+  // The species is gone for the user now; a failure here only leaves the
+  // renamed folder behind, and the caller reports its path.
   try { fs.rmSync(trashDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 }); }
   catch (err) {
     console.warn(`[IRIS] Could not remove ${trashDir}: ${err.message}`);
