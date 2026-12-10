@@ -168,7 +168,12 @@ function friendlyGeminiError(err, { model, filename } = {}) {
       ? `Gemini server error for ${filename} — please try again in a moment.`
       : "Gemini server error — please try again in a moment.";
   }
-  if (status === 503 || has(/UNAVAILABLE|ENOTFOUND|ECONNRESET|ECONNREFUSED|EAI_AGAIN/) ||
+  if (status === 503 || has(/UNAVAILABLE/) || has(/overloaded/i)) {
+    return filename
+      ? `Gemini is temporarily overloaded for ${filename} — try again in a moment.`
+      : "Gemini is temporarily overloaded — try again in a moment.";
+  }
+  if (has(/ENOTFOUND|ECONNRESET|ECONNREFUSED|EAI_AGAIN/) ||
       lower.includes("fetch failed") || lower.includes("network") || lower.includes("connection")) {
     return filename
       ? `Could not reach Gemini for ${filename} — please check your internet connection and try again.`
