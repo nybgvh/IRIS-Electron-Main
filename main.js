@@ -568,7 +568,9 @@ handleApp("pick-folder", async () => {
   if (result.canceled || !result.filePaths.length) return null;
 
   const rootDir = result.filePaths[0];
-  const entries = fs.readdirSync(rootDir, { withFileTypes: true }).filter(e => e.isDirectory());
+  // Skip hidden folders and app folders such as the GBIF image folder ("_gbif").
+  const entries = fs.readdirSync(rootDir, { withFileTypes: true })
+    .filter(e => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"));
 
   const species = entries.map(e => {
     const name        = e.name;
