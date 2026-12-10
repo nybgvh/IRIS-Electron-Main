@@ -1755,6 +1755,9 @@ createSpeciesBtn.addEventListener("click", async () => {
   await runVoucherPipeline(result.rootDir, result.folderName, { cleanupOnFail: true });
 
   createSpeciesBtn.disabled = false;
+  // Show the new counts and drop the "not transcribed yet" box drawn before
+  // the run. Does nothing if a failed run removed the species.
+  await reloadSpecies(result.rootDir, result.folderName);
 });
 
 newSpeciesNameInp.addEventListener("keydown", e => {
