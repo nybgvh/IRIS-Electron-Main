@@ -113,7 +113,7 @@ function buildRedlistConfig(settings) {
 // ── Native Red List summary generation (ports pipeline.py) ────────────────────
 const REDLIST_SECTION_KEYS = ["taxonomy", "geographic_range", "habitat", "ecology", "use_and_trade", "threats"];
 
-// Red List prompt; {language} and {records} are substituted.
+// Red List prompt; buildRedlistPrompt fills {language} and {records}.
 const REDLIST_PROMPT_TEMPLATE = `
 You are extracting Red List assessment information from herbarium specimen OCR records.
 
@@ -193,6 +193,13 @@ threats:
 Records:
 {records}
 `;
+
+// One pass with a function replacer: "$&", "$'" and the like in the records or
+// the language stay literal, and inserted text is never searched for slots.
+function buildRedlistPrompt(language, records) {
+  const slots = { language, records: JSON.stringify(records, null, 2) };
+  return REDLIST_PROMPT_TEMPLATE.replace(/\{(language|records)\}/g, (_, key) => slots[key]);
+}
 
 function buildRedlistRecords(speciesDir) {
   const files = fs.readdirSync(speciesDir)
@@ -302,9 +309,7 @@ async function runRedlistNative(rootDir, speciesName, language) {
 
       send({ event: "progress", species: sp, status: "start", message: `Reading ${records.length} specimen records…` });
       send({ event: "progress", species: sp, status: "generating", message: `Sending ${records.length} records to Gemini — this may take a few minutes…` });
-      const prompt = REDLIST_PROMPT_TEMPLATE
-        .split("{language}").join(lang)
-        .replace("{records}", JSON.stringify(records, null, 2));
+      const prompt = buildRedlistPrompt(lang, records);
 
       const text = await geminiClient.generateJson({
         apiKey: rl.apiKey, model: rl.model, apiBase: rl.apiBase,
