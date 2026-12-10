@@ -39,6 +39,14 @@ npm install
 npm start
 ```
 
+## Firebase authentication
+
+IRIS uses Firebase Authentication for account registration, sign-in, and password
+reset. Email verification is required before accessing the app.
+
+Copy `.env.example` to `.env` in the repo root and fill in the Firebase web app settings.
+IRIS reads `.env` at startup, so restart the app after changing it.
+
 ## First-time Setup
 
 1. Launch the app and register an account
