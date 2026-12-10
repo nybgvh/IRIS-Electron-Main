@@ -183,7 +183,8 @@
   margin-top: 2px;
 }
 
-#verification-email { color: var(--text-primary); word-break: break-all; }
+/* Keep the address on one line when it fits; break only when it is longer than the row. */
+#verification-email { color: var(--text-primary); display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: bottom; }
 
 #auth-error {
   background: rgba(176, 104, 104, 0.15);
