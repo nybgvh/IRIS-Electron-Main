@@ -1480,7 +1480,8 @@ function appendVoucherRawLog(message) {
 // the species page's "not transcribed yet" button (transcribePending).
 // When nothing at all is transcribed, the species is deleted only if
 // opts.cleanupOnFail is set (New Species, right after creating it); every other
-// caller keeps the species and its images so the user can try again.
+// caller keeps the species and its images so the user can try again. Callers
+// refresh the species with reloadSpecies() after the run.
 async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
   openVoucherPanel(`Processing images — ${speciesName.replace(/_/g, " ")}`);
 
@@ -1541,17 +1542,10 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
             updateStats();
           });
         } else {
+          // The caller's reloadSpecies() refreshes the species and its counts.
           voucherTitle.textContent  = "Processing complete ✓";
           voucherStatus.textContent = "Ready to summarize";
           voucherThenSumBtn.classList.remove("hidden");
-          window.api.refreshSpecies(rootDir, speciesName).then(result => {
-            const sp = state.species.find(s => s.name === speciesName);
-            if (sp && result && !result.error) {
-              sp.specimenCount = result.specimenCount;
-              renderSpeciesList();
-              updateStats();
-            }
-          });
         }
         break;
       case "closed":
