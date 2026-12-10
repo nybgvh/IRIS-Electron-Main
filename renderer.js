@@ -1347,11 +1347,26 @@ const voucherStatus      = document.getElementById("voucher-status-text");
 const voucherCancelBtn   = document.getElementById("voucher-cancel-btn");
 const voucherThenSumBtn  = document.getElementById("voucher-then-summarize-btn");
 
+// Footer status while transcription runs: spinner + "n / m images transcribed".
+function setVoucherBusy(text) {
+  voucherStatus.innerHTML = `<span class="voucher-busy"><span class="spinner"></span><span></span></span>`;
+  voucherStatus.querySelector(".voucher-busy > span:last-child").textContent = text;
+}
+function setVoucherProgress(current, total) {
+  const pct = total ? Math.round((current / total) * 100) : 0;
+  voucherBar.style.width = `${Math.max(3, pct)}%`;
+  setVoucherBusy(`${current} / ${total} images transcribed`);
+}
+function stopVoucherSpinner() {
+  const spin = voucherStatus.querySelector(".voucher-busy .spinner");
+  if (spin) spin.remove();
+}
+
 function openVoucherPanel(title) {
   voucherTitle.textContent = title;
   voucherLog.innerHTML     = "";
   voucherBar.style.width   = "0%";
-  voucherStatus.textContent= "";
+  setVoucherBusy("Starting…");
   voucherClose.disabled    = true;
   voucherCancelBtn.disabled= false;
   voucherThenSumBtn.classList.add("hidden");
@@ -1416,9 +1431,13 @@ async function runVoucherPipeline(rootDir, speciesName) {
     switch (msg.event) {
       case "progress":
         appendVoucherLog(msg.status, msg.message);
-        if (msg.status === "start")      voucherBar.style.width = "10%";
-        if (msg.status === "processing") voucherBar.style.width = "40%";
-        if (msg.status === "complete")   voucherBar.style.width = "90%";
+        if (typeof msg.total === "number") {
+          setVoucherProgress(msg.current || 0, msg.total);
+        } else {
+          if (msg.status === "start")      { voucherBar.style.width = "3%"; setVoucherBusy(msg.message || "Starting…"); }
+          if (msg.status === "processing") voucherBar.style.width = "40%";
+          if (msg.status === "complete")   voucherBar.style.width = "90%";
+        }
         break;
       case "log":
         // verbose VoucherVision output — shown (muted) so real errors aren't hidden
@@ -1465,6 +1484,7 @@ async function runVoucherPipeline(rootDir, speciesName) {
         }
         break;
       case "closed":
+        stopVoucherSpinner();
         if (msg.code !== 0 && voucherClose.disabled) {
           voucherClose.disabled    = false;
           voucherCancelBtn.disabled= true;

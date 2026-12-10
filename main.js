@@ -858,6 +858,7 @@ async function runVoucherNative(rootDir, speciesName) {
   activeRun = run;
 
   // TIFF / BMP / HEIC / JPEG 2000 get a <stem>.jpg copy that is transcribed instead.
+  send({ event: "progress", status: "start", message: "Preparing images…" });
   let images;
   try {
     images = await imageNormalize.normalizePics(picsDir, IMG_EXTS, {
@@ -900,9 +901,11 @@ async function runVoucherNative(rootDir, speciesName) {
   } else {
     n = Math.min(vv.concurrency || 4, images.length);
   }
-  send({ event: "progress", status: "start", message: `Processing ${images.length} image(s)…` });
+  // Every progress event from here on carries current/total for the panel's
+  // spinner, "n / m" counter and progress bar.
+  send({ event: "progress", status: "start", message: `Processing ${images.length} image(s)…`, current: 0, total: images.length });
   send({ event: "log", message: `Backend: ${backendLabel}` });
-  send({ event: "progress", status: "processing", message: `Transcribing ${images.length} image(s) with Gemini — this may take a few minutes…` });
+  send({ event: "progress", status: "processing", message: `Transcribing ${images.length} image(s) with Gemini — this may take a few minutes…`, current: 0, total: images.length });
 
   let ok = 0, fail = 0;
   const total = images.length;
@@ -916,7 +919,7 @@ async function runVoucherNative(rootDir, speciesName) {
       const stem = path.basename(img, path.extname(img));
       // Remote: one submit per worker, so announce each. Emulator: all are queued at once,
       // so only the per-image completion lines below are emitted.
-      if (!useEmulator) send({ event: "progress", status: "processing", message: `[${idx + 1}/${total}] ${img}` });
+      if (!useEmulator) send({ event: "progress", status: "processing", message: `[${idx + 1}/${total}] ${img}`, current: finished(), total });
       try {
         const imgPath = path.join(picsDir, img);
         const mimeType = VV_MIME[path.extname(img).toLowerCase()] || "application/octet-stream";
@@ -938,11 +941,11 @@ async function runVoucherNative(rootDir, speciesName) {
         };
         fs.writeFileSync(path.join(speciesDir, `${stem}.json`), JSON.stringify(out, null, 2));
         ok++;
-        send({ event: "progress", status: "processing", message: `[${finished()}/${total}] ${img} — done ✓` });
+        send({ event: "progress", status: "processing", message: `[${finished()}/${total}] ${img} — done ✓`, current: finished(), total });
       } catch (err) {
         if (run.cancel) break;
         fail++;
-        send({ event: "progress", status: "warn", message: geminiClient.friendlyGeminiError(err, { model: vv.llmModel, filename: img }) });
+        send({ event: "progress", status: "warn", message: geminiClient.friendlyGeminiError(err, { model: vv.llmModel, filename: img }), current: finished(), total });
       }
     }
   };
@@ -965,7 +968,7 @@ async function runVoucherNative(rootDir, speciesName) {
     send({ event: "closed", code: 1 });
     return;
   }
-  send({ event: "progress", status: "complete", message: `Done — ${ok}/${total} ${skipped ? "new " : ""}specimen(s) transcribed successfully${fail ? `, ${fail} failed` : ""}` });
+  send({ event: "progress", status: "complete", message: `Done — ${ok}/${total} ${skipped ? "new " : ""}specimen(s) transcribed successfully${fail ? `, ${fail} failed` : ""}`, current: total, total });
   send({ event: "done", succeeded: ok, failed: fail });
   send({ event: "closed", code: 0 });
 }
