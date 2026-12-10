@@ -236,6 +236,18 @@ test("existing species and folders are refused in any letter case and left alone
   } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });
 
+test("a folder that is on disk but not in the list is named as such", async () => {
+  const dirs = makeDirs();
+  try {
+    fakeDb.upsertSpecies({ userId: 7, name: "Carissa_spinarum", displayName: "Carissa spinarum", rootDir: dirs.root });
+    const unlisted = await createSpeciesFolder(user, dirs.root, "quercus alba", copyAll(dirs.images));
+    assert.match(unlisted.error, /^A folder named "Quercus_alba" already exists .*not in your species list\. .*Import existing species folders/);
+    const listed = await createSpeciesFolder(user, dirs.root, "Carissa spinarum", copyAll(dirs.images));
+    assert.match(listed.error, /^"Carissa spinarum" already exists\. Please delete it first/);
+    assertExistingKept(dirs);
+  } finally { fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
 test("a folder in another letter case is refused on case-sensitive file systems too", async () => {
   // Make existsSync case-sensitive, as on Linux, and record folder creation.
   const made = [];

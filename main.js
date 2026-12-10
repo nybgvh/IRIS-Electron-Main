@@ -889,8 +889,13 @@ async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
   // species that differ only in letter case.
   const key   = n => n.normalize("NFC").toLowerCase();
   const taken = n => key(n) === key(folderName);
-  if (db.getAllSpecies(user.id, rootDir).some(r => taken(r.name)) || fs.existsSync(speciesDir)
-      || (fs.existsSync(rootDir) && fs.readdirSync(rootDir).some(taken))) return exists;
+  if (db.getAllSpecies(user.id, rootDir).some(r => taken(r.name))) return exists;
+  const onDisk = (fs.existsSync(rootDir) && fs.readdirSync(rootDir).find(taken))
+    || (fs.existsSync(speciesDir) && folderName);
+  if (onDisk) {
+    // For example left by a run that was interrupted, or made before sign-in.
+    return { error: `A folder named "${onDisk}" already exists in the output folder, but it is not in your species list. Add it with Settings → "Import existing species folders", or delete it in Finder or File Explorer.` };
+  }
 
   fs.mkdirSync(rootDir, { recursive: true });
   // Not recursive, so it throws unless this call creates the folder.
