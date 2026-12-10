@@ -771,7 +771,7 @@ handleApp("create-species", async (_e, speciesName, imagePaths) => {
 });
 
 // ── IPC: open-external ───────────────────────────────────────────────────────
-ipcMain.handle("open-external", (_e, url) => shell.openExternal(url));
+handleApp("open-external", (_e, url) => shell.openExternal(url));
 
 // ── IPC: load-output-root ─────────────────────────────────────────────────────
 // Returns only species that belong to the current user.
