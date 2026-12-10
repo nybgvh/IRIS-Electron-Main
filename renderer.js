@@ -1792,7 +1792,10 @@ deleteConfirmBtn.addEventListener("click", async () => {
   deleteConfirmBtn.disabled = true;
   deleteConfirmBtn.textContent = "Deleting…";
 
-  const result = await window.api.deleteSpecies(state.rootDir, pendingDelete.name);
+  // The dialog can be closed while a locked folder is retried, which clears
+  // pendingDelete.
+  const target = pendingDelete;
+  const result = await window.api.deleteSpecies(state.rootDir, target.name);
 
   if (result.error) {
     alert(`Could not delete: ${result.error}`);
@@ -1802,11 +1805,11 @@ deleteConfirmBtn.addEventListener("click", async () => {
   }
 
   // Remove from state
-  state.species  = state.species.filter(s => s.name !== pendingDelete.name);
-  state.filtered = state.filtered.filter(s => s.name !== pendingDelete.name);
+  state.species  = state.species.filter(s => s.name !== target.name);
+  state.filtered = state.filtered.filter(s => s.name !== target.name);
 
   // If the deleted species was open in the viewer, go back to welcome
-  if (state.active === pendingDelete.name) {
+  if (state.active === target.name) {
     state.active      = null;
     state.summaryText = null;
     showWelcome();
@@ -1814,7 +1817,7 @@ deleteConfirmBtn.addEventListener("click", async () => {
     document.getElementById("map-panel").style.display = "none";
   }
 
-  closeDeleteModal();
+  if (pendingDelete === target) closeDeleteModal();
   renderSpeciesList();
   updateStats();
   deleteConfirmBtn.disabled = false;
