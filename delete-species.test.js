@@ -6,16 +6,17 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 // Loads main.js with Electron stubbed out (as redlist-prompt.test.js does) to
-// reach its delete-species helpers.
-function loadMain() {
+// reach its delete-species helpers. `fsModule` replaces "fs" in main.js.
+function loadMain(fsModule = fs) {
   const context = vm.createContext({
-    console: { ...console, warn() {} }, process, __dirname, module: { exports: {} },
+    console: { ...console, warn() {} }, process, __dirname, module: { exports: {} }, setTimeout,
     require(name) {
       if (name === "electron") return {
         app: { getPath: () => __dirname, whenReady: () => new Promise(() => {}), on() {} },
         ipcMain: { handle() {} },
       };
       if (name === "dotenv") return { config() {} };
+      if (name === "fs") return fsModule;
       if (name.startsWith("./")) return {};
       return require(name);
     },
@@ -64,14 +65,14 @@ test("speciesDirIn accepts only a direct child of the root (Windows)", () => {
   }
 });
 
-test("removeSpeciesFolder deletes only the species folder", () => {
+test("removeSpeciesFolder deletes only the species folder", async () => {
   const root = makeRoot();
   try {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "iris-outside-"));
     fs.writeFileSync(path.join(outside, "keep.jpg"), "image");
     fs.symlinkSync(outside, path.join(root, "Quercus_alba", "linked"), "junction");
     try {
-      assert.deepEqual({ ...removeSpeciesFolder(path.join(root, "Quercus_alba")) }, { ok: true });
+      assert.deepEqual({ ...await removeSpeciesFolder(path.join(root, "Quercus_alba")) }, { ok: true });
       assert.deepEqual(fs.readdirSync(root), ["Quercus_rubra"]);
       assert.equal(fs.readFileSync(path.join(root, "Quercus_rubra", "pics", "b.jpg"), "utf8"), "image");
       assert.equal(fs.readFileSync(path.join(outside, "keep.jpg"), "utf8"), "image");
@@ -79,19 +80,19 @@ test("removeSpeciesFolder deletes only the species folder", () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("removeSpeciesFolder succeeds when the folder is already gone", () => {
+test("removeSpeciesFolder succeeds when the folder is already gone", async () => {
   const root = makeRoot();
   try {
-    assert.deepEqual({ ...removeSpeciesFolder(path.join(root, "Missing")) }, { ok: true });
+    assert.deepEqual({ ...await removeSpeciesFolder(path.join(root, "Missing")) }, { ok: true });
     assert.deepEqual(fs.readdirSync(root).sort(), ["Quercus_alba", "Quercus_rubra"]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("removeSpeciesFolder changes nothing when the folder cannot be renamed", { skip: !canLock }, () => {
+test("removeSpeciesFolder changes nothing when the folder cannot be renamed", { skip: !canLock }, async () => {
   const root = makeRoot();
   fs.chmodSync(root, 0o555);
   try {
-    const result = removeSpeciesFolder(path.join(root, "Quercus_alba"));
+    const result = await removeSpeciesFolder(path.join(root, "Quercus_alba"), { delayMs: 0 });
     assert.match(result.error, /^Could not delete the folder because something is using its files\. .*\(EACCES: /);
     assert.deepEqual(fs.readdirSync(root).sort(), ["Quercus_alba", "Quercus_rubra"]);
     assert.equal(fs.readFileSync(path.join(root, "Quercus_alba", "pics", "a.jpg"), "utf8"), "image");
@@ -102,13 +103,43 @@ test("removeSpeciesFolder changes nothing when the folder cannot be renamed", { 
   }
 });
 
-test("removeSpeciesFolder leaves only a hidden folder when removal fails after the rename", { skip: !canLock }, () => {
+test("removeSpeciesFolder retries a folder that is locked for a moment", async () => {
+  const root = makeRoot();
+  let renames = 0;
+  const { removeSpeciesFolder: remove } = loadMain({ ...fs, renameSync(from, to) {
+    if (++renames < 3) throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    return fs.renameSync(from, to);
+  } });
+  try {
+    assert.deepEqual({ ...await remove(path.join(root, "Quercus_alba"), { delayMs: 1 }) }, { ok: true });
+    assert.equal(renames, 3);
+    assert.deepEqual(fs.readdirSync(root), ["Quercus_rubra"]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("removeSpeciesFolder gives up on a lock after the last attempt and changes nothing", async () => {
+  const root = makeRoot();
+  let renames = 0;
+  const { removeSpeciesFolder: remove } = loadMain({ ...fs, renameSync() {
+    renames++;
+    throw Object.assign(new Error("EBUSY: resource busy or locked, rename"), { code: "EBUSY" });
+  } });
+  try {
+    const result = await remove(path.join(root, "Quercus_alba"), { attempts: 4, delayMs: 0 });
+    assert.match(result.error, /\(EBUSY: /);
+    assert.equal(renames, 4);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["Quercus_alba", "Quercus_rubra"]);
+    assert.equal(fs.readFileSync(path.join(root, "Quercus_alba", "pics", "a.jpg"), "utf8"), "image");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("removeSpeciesFolder leaves only a hidden folder when removal fails after the rename", { skip: !canLock }, async () => {
   const root = makeRoot();
   const pics = path.join(root, "Quercus_alba", "pics");
   fs.chmodSync(pics, 0o555);
   let leftover;
   try {
-    const result = removeSpeciesFolder(path.join(root, "Quercus_alba"));
+    const result = await removeSpeciesFolder(path.join(root, "Quercus_alba"));
     leftover = result.leftover;
     assert.equal(result.ok, true);
     assert.equal(path.dirname(leftover), root);

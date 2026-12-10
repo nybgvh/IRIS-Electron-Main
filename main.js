@@ -779,18 +779,24 @@ function speciesDirIn(rootDir, speciesName, p = path) {
 // renamed to a dot-prefixed sibling, which the app's folder scans skip (Finder
 // hides it; Windows Explorer does not). The rename is atomic, and Windows
 // refuses it while a file inside is in use, so a locked folder is left exactly
-// as it was. Returns { ok } (also when the folder was already gone),
+// as it was. A refused rename is retried for about 6 s, as the recursive
+// delete used to retry. Returns { ok } (also when the folder was already gone),
 // { ok, leftover } when the renamed folder could not be removed (the caller
 // reports its path), or { error } when nothing changed.
-function removeSpeciesFolder(speciesDir) {
+async function removeSpeciesFolder(speciesDir, { attempts = 7, delayMs = 300 } = {}) {
   const trashDir = path.join(path.dirname(speciesDir), `.deleting-${Date.now()}-${path.basename(speciesDir)}`);
-  try { fs.renameSync(speciesDir, trashDir); }
-  catch (err) {
-    if (err.code === "ENOENT") return { ok: true };
-    const locked = /^(EPERM|EBUSY|EACCES|ENOTEMPTY)$/.test(err.code);
-    return { error: locked
-      ? `Could not delete the folder because something is using its files. Close File Explorer / Finder windows or image viewers showing it, pause OneDrive syncing for it if applicable, and try again. (${err.code}: ${speciesDir})`
-      : err.message };
+  for (let attempt = 1; ; attempt++) {
+    try { fs.renameSync(speciesDir, trashDir); break; }
+    catch (err) {
+      if (err.code === "ENOENT") return { ok: true };
+      const locked = /^(EPERM|EBUSY|EACCES|ENOTEMPTY)$/.test(err.code);
+      // Antivirus, indexing or sync clients often hold a just-written file
+      // briefly. A retried rename moves the whole folder or nothing.
+      if (locked && attempt < attempts) { await new Promise(r => setTimeout(r, delayMs * attempt)); continue; }
+      return { error: locked
+        ? `Could not delete the folder because something is using its files. Close File Explorer / Finder windows or image viewers showing it, pause OneDrive syncing for it if applicable, and try again. (${err.code}: ${speciesDir})`
+        : err.message };
+    }
   }
   // The species is gone for the user now; a failure here only leaves the
   // renamed folder behind, and the caller reports its path.
@@ -812,7 +818,7 @@ handleApp("delete-species", async (_e, rootDir, speciesName) => {
     if (!db.getSpeciesByName(user.id, speciesName, rootDir)) return { error: `Species not found: ${speciesName}` };
     if (!fs.existsSync(rootDir)) return { error: "Output root not set or not found." };
 
-    const removed = removeSpeciesFolder(speciesDir);
+    const removed = await removeSpeciesFolder(speciesDir);
     if (removed.error) return removed;
     db.deleteSpeciesRows(user.id, speciesName, rootDir);
     return removed;
@@ -921,7 +927,7 @@ async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
     // and rows removed here are only the ones this call made. Once renamed
     // away, the folder no longer blocks the name, even if it cannot be removed.
     try { db.deleteSpeciesRows(user.id, folderName, rootDir); } catch (_) {}
-    const removed = removeSpeciesFolder(speciesDir);
+    const removed = await removeSpeciesFolder(speciesDir);
     if (removed.error) {
       return { error: `${err.message} — a partial folder was left at ${speciesDir}. Delete it in Finder or File Explorer before using this name again.` };
     }
