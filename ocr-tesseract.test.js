@@ -1,0 +1,180 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const ocr = require("./ocr-tesseract");
+
+// "Carissa spinarum is a thorny evergreen shrub." in 24 px Georgia, as Chromium
+// renders it: cropped from a page capture, halved and stored as a 1-bit PNG.
+const TEXT_PNG = Buffer.from([
+  "iVBORw0KGgoAAAANSUhEUgAAAgUAAAA4AQAAAABFnLb6AAAC4UlEQVR42u3Vz27TMBgA8ISgdYcwj1sPwd4bUMRlSFV95DUmIXFu",
+  "1AOOFDUVRewy1S9QldfggESrIHKZ1hdA4GJEOLGYSCxRPZs1TbrxZzDBDTUHR8pn/yR/n74vhv7HJzPWwlpYC/+3oKoP8/PYyyIA",
+  "LjkYaK3DUpBYaxmUEXG+CRXrVYTE+p1Afy0UB9JSCMOzW1RCer4JL5ZnlwjqojDlv0kUvYpA038VUBqevu3e7ic6g/Fco5k+7p5G",
+  "VL+09L6mB0GUj/gyLehNpjtc4ec6gw/y0WmKSuGkxzYJMMdBUjdnY9BLru+2r9UUtJSlzB422aY5CdUGsGvGnm2Osy0jSKDBNttJ",
+  "rRS0k9jekXeE+XBXzPaHZKNJ9kLtdJSr6WO4m9iNWSw5qPMn96E5dCMb81E9sYkIV0J25H72Bjge+i6PRv7DJhFcO6nyNKXQ9w6J",
+  "iLOU3uMHU3gXdmKI4xHJD0nKK+GFp9oKv8VcLgW1FIJCcHxPEnGci6nLaQRx624MMVd+LkmaVkLiKdKqScx83+VxVgipdoCenQnD",
+  "rif9bJqZUduiUQsbOzWEWbcQRCX0POUDi+HEWQjjUoCWNlfCuwS8bj+jH1utmwwhnMCLAtCOp7pgEmFZCINSQH11rxLku1y/F5qy",
+  "LsZcIyy/E+i86alHkRjg44OFAMs83BLSWwko10xoGqulcDy4mIf9L81cdT7k3wtpJYz8hYCzXORzGimM7pysBD5ddtbHOpGdV0U1",
+  "ieCR4wf1ZTWlu6hmU0iisHRFllIG8aC9qObQd1VDxLQQGDB2yPaW1QPMMdmk39vGRmNvomxLGcFkA5iMNLqBtISsWcwGPbJlI1bf",
+  "3uka7dpSyPCgQZpon9NPvsUm/aiOn7b3JuoG0E4QboB+IWgw18AKbTBT0EafyPZOYH9F0x/n5GrQ/NSKVatGf5i0lwqyEqZ/K0yu",
+  "KmToD8IY/a0Ql+8kWP8318JaWAtXFr4BbcrGEM+rxJAAAAAASUVORK5CYII=",
+].join(""), "base64");
+
+// A 320×200 white image, nativeImage.toJPEG(90).
+const BLANK_JPEG = Buffer.from([
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMU",
+  "FRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU",
+  "FBQUFBQUFBT/wAARCADIAUADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QA",
+  "FAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKpgAAAAAAAAAAAAAAAAAAAAAAAA",
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//9k=",
+].join(""), "base64");
+
+const tmpDirs = [];
+const tmpDir = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tmpDirs.push(d); return d; };
+test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
+// ── Paths ─────────────────────────────────────────────────────────────────────
+
+test("unpackedPath maps a path inside app.asar to app.asar.unpacked", () => {
+  assert.equal(ocr.unpackedPath("/Applications/IRIS.app/Contents/Resources/app.asar/node_modules/tesseract.js/src/x.js", "/"),
+    "/Applications/IRIS.app/Contents/Resources/app.asar.unpacked/node_modules/tesseract.js/src/x.js");
+  assert.equal(ocr.unpackedPath("C:\\Program Files\\IRIS\\resources\\app.asar\\node_modules\\@tesseract.js-data\\eng\\4.0.0_best_int", "\\"),
+    "C:\\Program Files\\IRIS\\resources\\app.asar.unpacked\\node_modules\\@tesseract.js-data\\eng\\4.0.0_best_int");
+});
+
+test("unpackedPath leaves every other path alone", () => {
+  for (const [p, sep] of [
+    ["/Users/me/IRIS/node_modules/tesseract.js/src/x.js", "/"],
+    ["/r/app.asar.unpacked/node_modules/x.js", "/"],      // already unpacked
+    ["/r/myapp.asar/node_modules/x.js", "/"],             // not the app's archive
+    ["/r/app.asar", "/"],                                 // the archive itself
+    ["/r/app.asarx/y", "/"],
+    ["C:\\r\\app.asar/x", "\\"],                          // other separator
+  ]) assert.equal(ocr.unpackedPath(p, sep), p);
+});
+
+test("unpackedPath uses the platform separator by default", () => {
+  const p = path.join(path.sep, "r", "app.asar", "node_modules", "x.js");
+  assert.equal(ocr.unpackedPath(p), path.join(path.sep, "r", "app.asar.unpacked", "node_modules", "x.js"));
+});
+
+test("the worker reads only bundled local files: its script and the English LSTM data", () => {
+  const { workerPath, corePath, langPath } = ocr.workerPaths();
+  for (const p of [workerPath, corePath, langPath]) assert.ok(path.isAbsolute(p), p);
+  assert.ok(fs.existsSync(workerPath), workerPath);
+  assert.ok(fs.existsSync(path.join(corePath, "tesseract-core.wasm")), corePath);
+  assert.equal(path.basename(langPath), "4.0.0_best_int");
+  assert.equal(path.basename(path.dirname(langPath)), "eng");
+  assert.ok(fs.existsSync(path.join(langPath, "eng.traineddata.gz")), langPath);
+});
+
+// ── The engine ────────────────────────────────────────────────────────────────
+
+test("reads printed text, and an empty page gives empty text; nothing is cached", async () => {
+  const cacheDir = path.join(tmpDir("iris-ocr-cache-"), "tessdata");
+  const engine = ocr.createOcrEngine({ cacheDir });
+  try {
+    await engine.ready;
+    const page = await engine.recognize(TEXT_PNG);
+    assert.match(page.text, /Carissa spinarum/);
+    assert.ok(page.confidence > 80, `confidence ${page.confidence}`);
+    const blank = await engine.recognize(BLANK_JPEG);
+    assert.equal(blank.text, "");
+  } finally {
+    await engine.terminate();
+  }
+  assert.equal(fs.existsSync(cacheDir), false); // cacheMethod "none": nothing written
+});
+
+test("terminate stops a read at once and the engine stays stopped", async () => {
+  const engine = ocr.createOcrEngine({});
+  await engine.ready;
+  const reading = engine.recognize(TEXT_PNG);
+  const stopped = engine.terminate();
+  await assert.rejects(reading, /OCR was stopped/);
+  await stopped;
+  await assert.rejects(engine.recognize(TEXT_PNG), /OCR was stopped/);
+  await engine.terminate(); // twice is fine
+});
+
+test("terminate during the start fails the start", async () => {
+  const engine = ocr.createOcrEngine({});
+  await engine.terminate();
+  await assert.rejects(engine.ready, /OCR was stopped/);
+  await assert.rejects(engine.recognize(TEXT_PNG), /OCR was stopped/);
+});
+
+test("an unreadable image fails that read only", async () => {
+  const engine = ocr.createOcrEngine({});
+  try {
+    await assert.rejects(engine.recognize(Buffer.from("not an image")), /read image/);
+    assert.match((await engine.recognize(TEXT_PNG)).text, /Carissa spinarum/);
+  } finally {
+    await engine.terminate();
+  }
+});
+
+test("without Electron's nativeImage the image bytes are passed as they are", () => {
+  assert.equal(ocr.imageForOcr(TEXT_PNG), TEXT_PNG);
+});
+
+// ── Packaging and broken packages ─────────────────────────────────────────────
+// A folder like app.asar.unpacked: ocr-tesseract.js beside a node_modules that
+// holds only the packages in package.json build.asarUnpack. tesseract.js is a
+// real copy, so its worker thread resolves its modules there and nowhere else;
+// the other packages are links (none of them requires another package).
+
+const UNPACKED = require("./package.json").build.asarUnpack.map((glob) => {
+  const m = /^node_modules\/(.+)\/\*\*$/.exec(glob);
+  assert.ok(m, `asarUnpack entry ${glob} is not "node_modules/<package>/**"`);
+  return m[1];
+});
+
+function unpackedLayout({ omit = [], emptyData = false } = {}) {
+  const dir = tmpDir("iris-ocr-layout-");
+  for (const f of ["ocr-tesseract.js", "image-normalize.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
+  for (const name of UNPACKED) {
+    if (omit.includes(name)) continue;
+    const from = path.join(__dirname, "node_modules", name), to = path.join(dir, "node_modules", name);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    if (name === "tesseract.js") fs.cpSync(from, to, { recursive: true });
+    else if (name === "@tesseract.js-data/eng" && emptyData) {
+      fs.mkdirSync(path.join(to, "4.0.0_best_int"), { recursive: true });
+      fs.copyFileSync(path.join(from, "package.json"), path.join(to, "package.json"));
+    } else fs.symlinkSync(from, to, "junction");
+  }
+  return require(path.join(dir, "ocr-tesseract.js"));
+}
+
+test("the worker thread needs no package beyond those in build.asarUnpack", async () => {
+  assert.ok(UNPACKED.includes("tesseract.js") && UNPACKED.includes("tesseract.js-core") && UNPACKED.includes("@tesseract.js-data/eng"));
+  const engine = unpackedLayout().createOcrEngine({});
+  try {
+    assert.match((await engine.recognize(TEXT_PNG)).text, /Carissa spinarum/);
+  } finally {
+    await engine.terminate();
+  }
+});
+
+test("a worker thread that dies while starting fails the start, not the app", async () => {
+  const engine = unpackedLayout({ omit: ["bmp-js"] }).createOcrEngine({});
+  await assert.rejects(engine.ready, /Tesseract stopped: Cannot find module 'bmp-js'/);
+  await assert.rejects(engine.recognize(TEXT_PNG), /Cannot find module 'bmp-js'/);
+  await engine.terminate();
+});
+
+test("missing language data fails the start, with no download", async () => {
+  const engine = unpackedLayout({ emptyData: true }).createOcrEngine({});
+  await assert.rejects(engine.ready, (err) => {
+    assert.match(err.message, /ENOENT/);
+    assert.match(err.message, /4\.0\.0_best_int[\\/]eng\.traineddata\.gz/);
+    return true;
+  });
+  await engine.terminate();
+});

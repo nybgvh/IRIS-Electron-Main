@@ -1,0 +1,157 @@
+/*
+ * Offline OCR for printed text (textbook pages, documents) with tesseract.js,
+ * English only, with the LSTM data bundled in @tesseract.js-data/eng.
+ *
+ * It never touches the network: langPath is only ever the bundled folder (a
+ * missing file fails the start; there is no download fallback), and
+ * cacheMethod "none" means no copy saved on an earlier run can stand in for,
+ * or hide, a broken bundle.
+ *
+ * tesseract.js runs Tesseract in a Node worker thread, which loads its script,
+ * the core and the language data with plain fs. In a packaged app those files
+ * are unpacked next to app.asar (package.json build.asarUnpack), so every path
+ * the thread gets goes through unpackedPath().
+ */
+
+const path = require("path");
+const imageNormalize = require("./image-normalize");
+
+const ENGINE_NAME   = "tesseract.js 7.0.0 (eng, LSTM)"; // transcription_engine of the records
+const LANG          = "eng";
+const OEM_LSTM_ONLY = 1;
+
+// "<…>/app.asar/<…>" → "<…>/app.asar.unpacked/<…>"; any other path is returned
+// as it is. `sep` is a parameter only so tests can check both separators.
+function unpackedPath(p, sep = path.sep) {
+  const packed = `${sep}app.asar${sep}`;
+  const i = p.indexOf(packed);
+  return i === -1 ? p : `${p.slice(0, i)}${sep}app.asar.unpacked${sep}${p.slice(i + packed.length)}`;
+}
+
+// Everything the worker thread reads. corePath is passed for completeness:
+// tesseract.js 7's Node worker ignores it and requires the core from beside
+// its own (unpacked) script.
+function workerPaths() {
+  const pkgDir = (name) => path.dirname(require.resolve(`${name}/package.json`));
+  return {
+    workerPath: unpackedPath(require.resolve("tesseract.js/src/worker-script/node/index.js")),
+    corePath:   unpackedPath(pkgDir("tesseract.js-core")),
+    langPath:   unpackedPath(path.join(pkgDir("@tesseract.js-data/eng"), "4.0.0_best_int")),
+  };
+}
+
+// tesseract.js 7.0.0 never listens for its worker thread's "error" event (it
+// sets a browser-style onerror, which a Node Worker ignores), so a thread that
+// dies, for example with a module or the .wasm missing from a broken package,
+// would throw in the main process. It starts the thread synchronously inside
+// createWorker() through src/worker/node/spawnWorker.js; that module is
+// wrapped before tesseract.js first loads, so the engine being started gets
+// the thread and listens to it.
+let onSpawn = null;
+let tesseract = null;
+function loadTesseract() {
+  if (tesseract) return tesseract;
+  const spawnFile = require.resolve("tesseract.js/src/worker/node/spawnWorker.js");
+  const spawn = require(spawnFile);
+  const guardedSpawn = (options) => {
+    const thread = spawn(options);
+    if (onSpawn) onSpawn(thread);
+    return thread;
+  };
+  require.cache[spawnFile].exports = guardedSpawn;
+  const loaded = require("tesseract.js");
+  if (require("tesseract.js/src/worker/node/index.js").spawnWorker !== guardedSpawn) {
+    throw new Error("tesseract.js was loaded before its worker thread could be guarded");
+  }
+  tesseract = loaded;
+  return tesseract;
+}
+
+// tesseract.js reports errors as strings like "Error: ENOENT: …".
+function asError(e) {
+  if (e instanceof Error) return e;
+  return new Error(String(e == null ? "unknown error" : e).replace(/^Error: /, ""));
+}
+
+// One Tesseract worker. It starts at once; `ready` settles when it has loaded
+// the English data (or failed to). recognize(bytes) → { text, confidence }
+// reads one image at a time. terminate() stops the thread at once, also while
+// it starts or reads, and rejects the call in flight; it resolves when the
+// thread has exited.
+function createOcrEngine({ cacheDir } = {}) {
+  let worker  = null;  // the tesseract.js worker, once started
+  let thread  = null;  // its Node worker thread
+  let stopped = null;  // Error once terminate() ran or the thread died
+  let reject  = null;  // rejects the start or the recognize in flight
+
+  const failPending = (err) => { const r = reject; reject = null; if (r) r(err); };
+  const threadGone = (err) => { if (!stopped) stopped = err; failPending(stopped); };
+
+  // Runs one tesseract.js call. Errors Tesseract reports, the thread dying and
+  // terminate() reject it at once: a call in flight when the thread goes away
+  // would otherwise never settle.
+  const guarded = (call) => new Promise((resolve, rej) => {
+    if (stopped) return rej(stopped);
+    if (reject)  return rej(new Error("OCR is already reading an image."));
+    reject = rej;
+    const settle = (fn) => (v) => { if (reject === rej) reject = null; fn(v); };
+    let pending;
+    try { pending = call(); } catch (e) { return settle(rej)(asError(e)); }
+    Promise.resolve(pending).then(settle(resolve), (e) => settle(rej)(asError(e)));
+  });
+
+  const ready = guarded(() => {
+    const { createWorker } = loadTesseract();
+    onSpawn = (t) => {
+      thread = t;
+      t.on("error", (err) => threadGone(new Error(`Tesseract stopped: ${err && err.message || err}`)));
+      t.on("exit", (code) => threadGone(new Error(`Tesseract stopped unexpectedly (exit code ${code}).`)));
+    };
+    try {
+      return createWorker(LANG, OEM_LSTM_ONLY, {
+        ...workerPaths(),
+        cachePath:    cacheDir,
+        cacheMethod:  "none",
+        errorHandler: (data) => failPending(asError(data)),
+      });
+    } finally {
+      onSpawn = null;
+    }
+  }).then((w) => { worker = w; return w; });
+  ready.catch(() => {}); // the caller sees a failed start through `ready` or recognize()
+
+  return {
+    ready,
+    async recognize(bytes) {
+      await ready;
+      const { data } = await guarded(() => worker.recognize(bytes));
+      return { text: String((data && data.text) || "").trim(), confidence: data ? data.confidence : 0 };
+    },
+    async terminate() {
+      if (!stopped) stopped = new Error("OCR was stopped.");
+      failPending(stopped);
+      const t = thread;
+      thread = null;
+      if (t) { try { await t.terminate(); } catch (_) {} }
+    },
+  };
+}
+
+// The bytes Tesseract reads for one image. PNG/JPEG that nativeImage decodes
+// are turned upright by their EXIF orientation (nativeImage ignores the tag),
+// capped at 16 MP and re-encoded as PNG: no EXIF reaches Tesseract, so it
+// cannot turn the image a second time, and the decoded pixels are kept
+// exactly. Anything else (no nativeImage, WebP) is passed as it is.
+function imageForOcr(bytes) {
+  const decoded = imageNormalize.uprightImage(bytes);
+  if (!decoded) return bytes;
+  let img = decoded.image;
+  const { width, height } = img.getSize();
+  if (width * height > imageNormalize.MAX_PIXELS) {
+    const scale = Math.sqrt(imageNormalize.MAX_PIXELS / (width * height));
+    img = img.resize({ width: Math.floor(width * scale), height: Math.floor(height * scale), quality: "best" });
+  }
+  return img.toPNG();
+}
+
+module.exports = { createOcrEngine, imageForOcr, unpackedPath, workerPaths, ENGINE_NAME };
