@@ -141,33 +141,66 @@ test("without Electron's nativeImage the image bytes are passed as they are", ()
 
 // ── Packaging and broken packages ─────────────────────────────────────────────
 // A folder like app.asar.unpacked: ocr-tesseract.js beside a node_modules that
-// holds only the packages in package.json build.asarUnpack. tesseract.js is a
-// real copy, so its worker thread resolves its modules there and nowhere else;
-// the other packages are links (none of them requires another package).
+// holds only the packages in package.json build.asarUnpack, without the files
+// build.files leaves out. tesseract.js and every package with such files are
+// real copies, so the worker thread resolves its modules there and nowhere
+// else; the other packages are links (none of them requires another package).
 
-const UNPACKED = require("./package.json").build.asarUnpack.map((glob) => {
+const BUILD = require("./package.json").build;
+const UNPACKED = BUILD.asarUnpack.map((glob) => {
   const m = /^node_modules\/(.+)\/\*\*$/.exec(glob);
   assert.ok(m, `asarUnpack entry ${glob} is not "node_modules/<package>/**"`);
   return m[1];
 });
 
+// The "!node_modules/…" entries of build.files (*, ** and {a,b} only).
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function globRegExp(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    if (glob.startsWith("**", i)) { re += ".*"; i++; }
+    else if (glob[i] === "*") re += "[^/]*";
+    else if (glob[i] === "{") { const end = glob.indexOf("}", i); re += `(?:${glob.slice(i + 1, end).split(",").map(escapeRe).join("|")})`; i = end; }
+    else re += escapeRe(glob[i]);
+  }
+  return new RegExp(`^${re}$`);
+}
+const EXCLUDED = BUILD.files.filter((f) => f.startsWith("!node_modules/")).map((f) => f.slice(1));
+const EXCLUDED_RE = EXCLUDED.map(globRegExp);
+const packaged = (src) => !EXCLUDED_RE.some((re) => re.test(path.relative(__dirname, src).split(path.sep).join("/")));
+
 // emptyData leaves the English data out; damagedData puts a 0-byte file in its place.
-function unpackedLayout({ omit = [], emptyData = false, damagedData = false } = {}) {
+function layoutDir({ omit = [], emptyData = false, damagedData = false } = {}) {
   const dir = tmpDir("iris-ocr-layout-");
   for (const f of ["ocr-tesseract.js", "image-normalize.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
   for (const name of UNPACKED) {
     if (omit.includes(name)) continue;
     const from = path.join(__dirname, "node_modules", name), to = path.join(dir, "node_modules", name);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    if (name === "tesseract.js") fs.cpSync(from, to, { recursive: true });
-    else if (name === "@tesseract.js-data/eng" && (emptyData || damagedData)) {
+    if (name === "@tesseract.js-data/eng" && (emptyData || damagedData)) {
       fs.mkdirSync(path.join(to, "4.0.0_best_int"), { recursive: true });
       fs.copyFileSync(path.join(from, "package.json"), path.join(to, "package.json"));
       if (damagedData) fs.writeFileSync(path.join(to, "4.0.0_best_int", "eng.traineddata.gz"), "");
+    } else if (name === "tesseract.js" || EXCLUDED.some((g) => g.startsWith(`node_modules/${name}/`))) {
+      fs.cpSync(from, to, { recursive: true, filter: packaged });
     } else fs.symlinkSync(from, to, "junction");
   }
-  return require(path.join(dir, "ocr-tesseract.js"));
+  return dir;
 }
+const unpackedLayout = (opts) => require(path.join(layoutDir(opts), "ocr-tesseract.js"));
+
+test("the package leaves out the browser cores, the legacy data and tesseract.js's bundles", () => {
+  const dir = layoutDir();
+  const nm = (...p) => path.join(dir, "node_modules", ...p);
+  const emptyOrMissing = (d) => !fs.existsSync(d) || fs.readdirSync(d).length === 0;
+  assert.deepEqual(fs.readdirSync(nm("tesseract.js-core")).filter((f) => f.endsWith(".wasm.js")), []);
+  for (const d of [nm("@tesseract.js-data/eng", "4.0.0"), nm("tesseract.js", "dist"), nm("tesseract.js", "docs")]) assert.ok(emptyOrMissing(d), d);
+  // tesseract.js 7.0.0's Node worker loads the plain, simd or relaxedsimd core.
+  for (const core of ["tesseract-core", "tesseract-core-simd", "tesseract-core-relaxedsimd"]) {
+    for (const ext of [".js", ".wasm"]) assert.ok(fs.existsSync(nm("tesseract.js-core", core + ext)), core + ext);
+  }
+  assert.ok(fs.existsSync(nm("@tesseract.js-data/eng", "4.0.0_best_int", "eng.traineddata.gz")));
+});
 
 test("the worker thread needs no package beyond those in build.asarUnpack", async () => {
   assert.ok(UNPACKED.includes("tesseract.js") && UNPACKED.includes("tesseract.js-core") && UNPACKED.includes("@tesseract.js-data/eng"));
