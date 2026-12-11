@@ -2054,11 +2054,20 @@ const GbifPage = (function () {
       toast("Open a specimen occurrence on GBIF (click an image), then Add.", "error");
       return;
     }
+    const root = state.rootDir;
     g.busy = true; updateActionButtons();
     try {
       setStatus(`Looking up GBIF ${id}…`);
-      const meta = await window.api.gbif.getOccurrence(state.rootDir, id);
-      if (meta.duplicate) { toast(`GBIF ${id} is already in this library.`); return; }
+      const meta = await window.api.gbif.getOccurrence(root, id);
+      if (meta.duplicate) {
+        // Adding an image that was removed from the selection puts it back.
+        const back = await removedFromTray(root, [id]);
+        await returnToTray(root, back);
+        toast(back.length ? `GBIF ${id} is already in this library. It is back in the selection.`
+          : `GBIF ${id} is already in this library.`);
+        if (back.length) loadTray();
+        return;
+      }
       if (!meta.has_image || !meta.image_url) {
         toast("This GBIF occurrence has no downloadable image.", "error"); return;
       }
@@ -2096,10 +2105,15 @@ const GbifPage = (function () {
     if (!/\/occurrence\/(search|gallery)/.test(url || "")) {
       toast("Open a GBIF search (gallery) first.", "error"); return;
     }
+    const root = state.rootDir;
     g.busy = true; updateActionButtons(); setStatus("Enumerating search results…");
-    let res;
+    let res, restorable = [];
     try {
-      res = await window.api.gbif.enumerateSearch(state.rootDir, url);
+      res = await window.api.gbif.enumerateSearch(root, url);
+      const already = (res.occurrences || []).filter(o => o.already_imported).map(o => o.gbif_id);
+      if (already.length) {
+        try { restorable = await removedFromTray(root, already); } catch (_) { restorable = []; }
+      }
     } catch (err) {
       toast(err.message || "Could not read the search.", "error");
       return;
@@ -2114,9 +2128,19 @@ const GbifPage = (function () {
 
     const choice = await promptImport({
       total: res.total, found: occ.length, pending: pending.length,
-      already: alreadyIds.length, alreadyIds, capped: res.capped,
+      already: alreadyIds.length, alreadyIds, capped: res.capped, restorable: restorable.length,
     });
     if (!choice) return;
+    if (choice.mode === "restore") {
+      try {
+        await returnToTray(root, restorable);
+        toast(`Put ${restorable.length} image${restorable.length === 1 ? "" : "s"} back in the selection.`);
+      } catch (err) {
+        if (state.rootDir === root) toast(`Could not change the selection: ${err.message}`, "error");
+      }
+      loadTray();
+      return;
+    }
     const items = choice.mode === "subset" ? sample(pending, choice.n) : pending;
     if (!items.length) { toast("Nothing new to import."); return; }
     runBulk(items);
@@ -2169,6 +2193,7 @@ const GbifPage = (function () {
             </div>
             <div class="modal-actions">
               <button class="btn ghost sm" data-act="cancel">Cancel</button>
+              ${info.restorable ? `<button class="btn ghost sm" data-act="restore" title="These were removed from the selection earlier. Nothing is downloaded.">Put ${info.restorable} back in the selection</button>` : ""}
               ${noPending ? "" : `<button class="btn ghost sm" data-act="subset">Download subset</button>`}
               ${noPending ? "" : `<button class="btn sm" data-act="all">Download all ${info.pending}</button>`}
             </div>
@@ -2180,6 +2205,7 @@ const GbifPage = (function () {
       bd.addEventListener("click", (e) => { if (e.target === bd) done(null); });
       const cancel = q('[data-act="cancel"]'); if (cancel) cancel.addEventListener("click", () => done(null));
       const allBtn = q('[data-act="all"]'); if (allBtn) allBtn.addEventListener("click", () => done({ mode: "all" }));
+      const restoreBtn = q('[data-act="restore"]'); if (restoreBtn) restoreBtn.addEventListener("click", () => done({ mode: "restore" }));
       const subBtn = q('[data-act="subset"]');
       if (subBtn) subBtn.addEventListener("click", () => {
         const inp = q("#gbif-subset-n");
@@ -2315,6 +2341,22 @@ const GbifPage = (function () {
       ids.forEach(id => g.tray.hiding.delete(id));
     }
     await loadTray(); // also brings back rows whose removal failed
+  }
+
+  // The library rows of root with these GBIF ids that were removed from the
+  // selection and are in no species project, as row ids.
+  async function removedFromTray(root, gbifIds) {
+    const want = new Set(gbifIds.map(String));
+    return (await window.api.gbif.list(root))
+      .filter(row => row.hidden && row.file_path && !(row.species || []).length && want.has(String(row.gbif_id)))
+      .map(row => row.id);
+  }
+
+  // Puts library rows of root back in the selection.
+  async function returnToTray(root, ids) {
+    for (let i = 0; i < ids.length; i += MAX_IDS_PER_CALL) {
+      await window.api.gbif.setHidden(root, ids.slice(i, i + MAX_IDS_PER_CALL), false);
+    }
   }
 
   function clearTray() {
