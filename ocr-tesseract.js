@@ -174,7 +174,8 @@ function createOcrEngine({ cacheDir } = {}) {
 // exactly. The cap applies before the turn, so a large photo is never copied
 // at full size. An upright image within the cap, and anything else (no
 // nativeImage, WebP), is passed as it is: toPNG is slow and runs on the main
-// thread.
+// thread. An upright image is re-encoded too when tesseract.js would turn it
+// (see tesseractOrientation).
 function imageForOcr(bytes) {
   let scaled = false;
   const decoded = imageNormalize.uprightImage(bytes, (width, height) => {
@@ -183,8 +184,17 @@ function imageForOcr(bytes) {
     const scale = Math.sqrt(imageNormalize.MAX_PIXELS / (width * height));
     return { width: Math.floor(width * scale), height: Math.floor(height * scale) };
   });
-  if (!decoded || (decoded.orientation === 1 && !scaled)) return bytes;
+  if (!decoded || (decoded.orientation === 1 && !scaled && tesseractOrientation(bytes) === 1)) return bytes;
   return decoded.image.toPNG();
+}
+
+// The orientation tesseract.js 7 reads for itself: a big-endian Orientation
+// entry anywhere in the first 500 bytes, in any IFD. This is its own check
+// (worker-script/utils/setImage.js), so it can differ from readExifOrientation,
+// which reads IFD0 only.
+function tesseractOrientation(bytes) {
+  const head = Array.from(bytes.subarray(0, 500)).join(" ");
+  return parseInt(head.match(/1 18 0 3 0 0 0 1 0 (\d)/)?.[1], 10) || 1;
 }
 
 module.exports = { createOcrEngine, imageForOcr, unpackedPath, workerPaths, ENGINE_NAME };

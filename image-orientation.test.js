@@ -360,3 +360,27 @@ test("imageForOcr sends PNG only for an image it turns or scales, and caps a rot
   assert.deepEqual(scaledPage.getSize(), { width: 5792, height: 2896 });
   assert.equal(large.made.length, 2); // decoded, scaled: nothing turned
 });
+
+test("imageForOcr re-encodes an upright image whose EXIF tesseract.js would read as turned", () => {
+  // tesseract.js turns the image by the first big-endian Orientation entry in
+  // its first 500 bytes, in any IFD. Here IFD0 has none and the thumbnail's
+  // IFD1 says 6, so readExifOrientation gives 1 while Tesseract would see 6.
+  const thumbOnly = jpeg(exif(tiff([[[0x010f, ASCII, 4, 0x43616e00]], [[ORIENTATION, SHORT, 1, 6]]], false)));
+  assert.equal(readExifOrientation(thumbOnly), 1);
+  const native = fakeNativeImage({ size: { width: 2000, height: 1000 } });
+  const out = loadWith(native).imageForOcr(thumbOnly);
+  assert.notEqual(out, thumbOnly);
+  assert.equal(JSON.parse(out).png, true);
+  assert.equal(native.made[JSON.parse(out).image].from, "buffer"); // as decoded, not turned
+
+  // Where Tesseract also sees 1 (the first entry says 1, or the tag is
+  // little-endian), the bytes still go as they are.
+  const firstSaysOne = jpeg(exif(tiff([[[ORIENTATION, SHORT, 1, 1]], [[ORIENTATION, SHORT, 1, 6]]], false)));
+  const littleEndian = jpeg(exif(tiff([[[0x010f, ASCII, 4, 0x43616e00]], [[ORIENTATION, SHORT, 1, 6]]], true)));
+  for (const bytes of [withOrientation(1, false), firstSaysOne, littleEndian]) {
+    const plain = fakeNativeImage({ size: { width: 2000, height: 1000 } });
+    const decode = plain.createFromBuffer;
+    plain.createFromBuffer = (b) => Object.assign(decode(b), { toPNG: () => assert.fail("re-encoded") });
+    assert.equal(loadWith(plain).imageForOcr(bytes), bytes);
+  }
+});
