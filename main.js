@@ -1005,12 +1005,33 @@ handleApp("set-redlist-settings", (_e, partial) => {
   saveSettings(s); return true;
 });
 
+// Electron 43 and later open a file dialog in Downloads unless it is given a
+// defaultPath, so the app remembers (in settings.json) where each kind of
+// dialog was last used. dialogStartDir() returns that folder, or the fallback,
+// when it still exists.
+function dialogStartDir(key, fallback) {
+  for (const dir of [(loadSettings().dialogDirs || {})[key], fallback]) {
+    try { if (typeof dir === "string" && dir && fs.statSync(dir).isDirectory()) return dir; } catch (_) {}
+  }
+  return undefined;
+}
+function rememberDialogDir(key, dir) {
+  const s = loadSettings();
+  s.dialogDirs = { ...(s.dialogDirs || {}), [key]: dir };
+  saveSettings(s);
+}
+
 // ── IPC: browse-for-folder (generic folder picker) ────────────────────────────
+// Opens at the folder picked last time, or at the output root.
 handleApp("browse-for-folder", async () => {
+  const startDir = dialogStartDir("folder", loadSettings().outputRoot);
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory"], title: "Select folder",
+    ...(startDir ? { defaultPath: startDir } : {}),
   });
-  return result.canceled ? null : result.filePaths[0];
+  if (result.canceled || !result.filePaths.length) return null;
+  rememberDialogDir("folder", result.filePaths[0]);
+  return result.filePaths[0];
 });
 
 // ── IPC: create-species ───────────────────────────────────────────────────────
@@ -1208,13 +1229,18 @@ handleApp("copy-images-to-pics", async (_e, rootDir, speciesName, imagePaths) =>
 });
 
 // ── IPC: pick-images ──────────────────────────────────────────────────────────
+// Opens at the folder images were picked from last time.
 handleApp("pick-images", async () => {
+  const startDir = dialogStartDir("images");
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "Select herbarium specimen images",
+    title: "Select images",
     properties: ["openFile", "multiSelections"],
     filters: [{ name: "Images", extensions: ["jpg","jpeg","png","webp","tif","tiff","jfif","bmp","heic","heif","jp2"] }],
+    ...(startDir ? { defaultPath: startDir } : {}),
   });
-  return result.canceled ? [] : result.filePaths;
+  if (result.canceled || !result.filePaths.length) return [];
+  rememberDialogDir("images", path.dirname(result.filePaths[0]));
+  return result.filePaths;
 });
 
 // ── IPC: run-voucher-pipeline ─────────────────────────────────────────────────
