@@ -42,6 +42,17 @@ const fakeOcr = {
   },
 };
 
+// A stand-in for the Gemini emulator, so a Gemini run never leaves the
+// computer: every image it gets "reads" as a label.
+const fakeEmulator = {
+  calls: [],
+  createLimiter: () => (fn) => fn(),
+  async processImage(file) {
+    fakeEmulator.calls.push(file.filename);
+    return { ocr: "label", formatted_json: { scientificName: "Carissa spinarum" } };
+  },
+};
+
 // Only what pending-images and the species' stored modes ask: every species
 // is known to user 5.
 const fakeDb = {
@@ -70,6 +81,7 @@ function loadMain() {
       if (name === "dotenv") return { config() {} };
       if (name === "./image-normalize") return imageNormalize;
       if (name === "./ocr-tesseract") return fakeOcr;
+      if (name === "./vouchervision-emulator") return fakeEmulator;
       if (name === "./database") return fakeDb;
       if (name.startsWith("./")) return {};
       return require(name);
@@ -263,6 +275,57 @@ test("a mode asked for sticks for the species' later runs; a refused run stores 
   fs.writeFileSync(path.join(dir, "pics", "d.jpg"), "TEXT:w");
   assert.deepEqual((await run(root, { mode: "gemini" })).result, { error: "No Gemini API key set. Add it in Settings." });
   assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "ocr");
+});
+
+// A Gemini key in settings.json for `fn` only, so later tests see none.
+async function withGeminiKey(fn) {
+  const file = path.join(userData, "settings.json");
+  fs.writeFileSync(file, JSON.stringify({ geminiApiKey: "test-key" }));
+  try { return await fn(); } finally { fs.rmSync(file, { force: true }); }
+}
+
+test("a Gemini retry of only the pages OCR found no text in keeps the species' mode", async () => {
+  const { root, dir } = makeSpecies({ "p1.jpg": "TEXT:Carissa spinarum is a thorny evergreen shrub.", "p2.jpg": "BLANK" });
+  assert.deepEqual((await run(root, { mode: "ocr" })).result, { ok: true });
+  assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "ocr");
+  // The retry box offers Gemini only: nothing is left for OCR.
+  assert.equal(await invoke("pending-images", root, "Carissa_spinarum", { mode: "ocr" }), 0);
+  assert.equal(await invoke("pending-images", root, "Carissa_spinarum", { mode: "gemini" }), 1);
+
+  await withGeminiKey(async () => {
+    fakeEmulator.calls.length = 0;
+    assert.deepEqual((await run(root, { mode: "gemini", keepMode: true })).result, { ok: true });
+    assert.deepEqual(fakeEmulator.calls, ["p2.jpg"]);
+    assert.ok(fs.existsSync(path.join(dir, "p2.json")));
+    assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "ocr");
+    assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "ocr");
+
+    // Add Images afterward still reads with OCR.
+    fs.writeFileSync(path.join(dir, "pics", "p3.jpg"), "TEXT:Collected in Kenya.");
+    assert.deepEqual((await run(root)).result, { ok: true });
+    assert.deepEqual(lastEngine().reads, ["TEXT:Collected in Kenya."]);
+
+    // A box that offered both buttons: the choice sticks, as before.
+    fs.writeFileSync(path.join(dir, "pics", "p4.jpg"), "TEXT:x");
+    assert.deepEqual((await run(root, { mode: "gemini" })).result, { ok: true });
+    assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "gemini");
+  });
+});
+
+test("a kept mode is stored when the species had none, so the retry's results cannot change it", async () => {
+  const { root, dir } = makeSpecies({ "a.jpg": "TEXT:x", "b.jpg": "BLANK" }, ["a"]);
+  fs.writeFileSync(path.join(dir, "a.json"), JSON.stringify({ filename: "a.jpg", transcription_engine: "tesseract.js 7.0.0 (eng, LSTM)", ocr: "x", formatted_json: {} }));
+  fs.utimesSync(path.join(dir, "a.json"), 1_700_000_000, 1_700_000_000);
+  main.markNoText(dir, "b.jpg");
+  assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), null);
+  assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "ocr");
+
+  await withGeminiKey(async () => {
+    assert.deepEqual((await run(root, { mode: "gemini", keepMode: true })).result, { ok: true });
+  });
+  assert.ok(fs.existsSync(path.join(dir, "b.json"))); // a Gemini result, now the newest
+  assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "ocr");
+  assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "ocr");
 });
 
 test("without a stored mode a run follows the engine of the species' newest result", async () => {

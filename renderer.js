@@ -459,10 +459,11 @@ async function selectSpecies(sp) {
     const noText = Number.isInteger(forGemini) ? Math.max(0, forGemini - toRead) : 0;
     const hasPending = toRead > 0 || noText > 0;
     // The button of the species' mode is the primary one; with only no-text
-    // images left, Gemini is the only button.
+    // images left, Gemini is the only button, and it leaves the species' mode
+    // as it is: the box offered no choice.
     const primary = toRead ? (mode || "gemini") : "gemini";
     const runBtn = (m, label) =>
-      `<button class="${m === primary ? "cta-btn" : "btn ghost"}" data-mode="${m}" title="Also used for images added to this species later">${label}</button>`;
+      `<button class="${m === primary ? "cta-btn" : "btn ghost"}" data-mode="${m}" title="${toRead ? "Also used for images added to this species later" : "Only these images; the species keeps reading new images with OCR"}">${label}</button>`;
     renderMap(specimens);
     els.summaryBody.innerHTML = `
       <div class="no-summary-msg">
@@ -482,7 +483,7 @@ async function selectSpecies(sp) {
         <p class="field-hint">Gemini reads herbarium labels into fields. OCR reads plain printed text such as textbook pages.</p>` : ""}
       </div>`;
     els.summaryBody.querySelectorAll(".pending-actions [data-mode]").forEach(btn =>
-      btn.addEventListener("click", () => transcribePending(rootDir, sp.name, btn.dataset.mode)));
+      btn.addEventListener("click", () => transcribePending(rootDir, sp.name, btn.dataset.mode, { keepMode: !toRead })));
     return;
   }
 
@@ -1532,7 +1533,8 @@ function appendVoucherRawLog(message) {
 // opts.cleanupOnFail is set (New Species, right after creating it); every other
 // caller keeps the species and its images so the user can try again. Callers
 // refresh the species with reloadSpecies() after the run. opts.mode "ocr"
-// reads printed text with Tesseract on this computer instead of Gemini.
+// reads printed text with Tesseract on this computer instead of Gemini; a mode
+// given is stored for the species unless opts.keepMode is set.
 async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
   const ocr = opts.mode === "ocr";
   const displayName = speciesName.replace(/_/g, " ");
@@ -1615,7 +1617,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
     }
   });
 
-  const result = await window.api.runVoucherPipeline(rootDir, speciesName, { mode: opts.mode });
+  const result = await window.api.runVoucherPipeline(rootDir, speciesName, { mode: opts.mode, keepMode: opts.keepMode === true });
   if (result && result.error) {
     appendVoucherLog("error", result.error);
     voucherClose.disabled    = false;
@@ -1662,18 +1664,18 @@ async function speciesModeOf(rootDir, speciesName) {
 }
 
 // The species page's "N images not transcribed yet" buttons (mode "gemini" or
-// "ocr", which then sticks for the species), and the GBIF tab's "Create
-// species project…" once the project exists (no mode: the species' own):
-// transcribes the images that have no result yet. A failed run keeps the
-// species and its images.
-async function transcribePending(rootDir, speciesName, mode) {
+// "ocr", which then sticks for the species unless keepMode is set), and the
+// GBIF tab's "Create species project…" once the project exists (no mode: the
+// species' own): transcribes the images that have no result yet. A failed run
+// keeps the species and its images.
+async function transcribePending(rootDir, speciesName, mode, { keepMode = false } = {}) {
   if (createSpeciesBtn.disabled || addImagesBtn.disabled) return; // a run is already starting
   // Disabled like Add images, so signOutBlocker() also covers this run.
   addImagesBtn.disabled = true;
   generateBtn.disabled  = true;
   try {
     if (!mode) mode = await speciesModeOf(rootDir, speciesName);
-    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false, mode });
+    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false, mode, keepMode });
   } finally {
     addImagesBtn.disabled = false;
     generateBtn.disabled  = false;

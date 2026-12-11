@@ -1489,7 +1489,8 @@ async function runVoucherNative(rootDir, speciesName, { mode = "gemini" } = {}) 
 // opts.mode: "gemini" or "ocr"; OCR needs no key or token. Without a mode the
 // species' own mode is used (see speciesMode). A mode asked for is stored for
 // the species, so a choice made in the retry box sticks for later runs such as
-// Add Images.
+// Add Images. With opts.keepMode (the box offered Gemini only, for images OCR
+// found no text in) the species keeps its own mode instead.
 handleApp("run-voucher-pipeline", async (_e, rootDir, speciesName, opts) => {
   if (activeRun) return { error: "A pipeline is already running." };
   const user  = requireUser();
@@ -1505,7 +1506,9 @@ handleApp("run-voucher-pipeline", async (_e, rootDir, speciesName, opts) => {
       return { error: "No Gemini API key set. Add it in Settings." };
     }
   }
-  if (asked) storeSpeciesMode(user, rootDir, speciesName, asked);
+  // A kept mode is stored too, so this run's results cannot change it when
+  // nothing was stored (see resolveTranscribeMode).
+  if (asked) storeSpeciesMode(user, rootDir, speciesName, opts.keepMode === true ? speciesMode(user, rootDir, speciesName) : asked);
   try { await runVoucherNative(rootDir, speciesName, { mode }); return { ok: true }; }
   catch (err) { return { error: err.message }; }
 });
