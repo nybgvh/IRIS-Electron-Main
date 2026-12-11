@@ -1416,15 +1416,16 @@ const voucherStatus      = document.getElementById("voucher-status-text");
 const voucherCancelBtn   = document.getElementById("voucher-cancel-btn");
 const voucherThenSumBtn  = document.getElementById("voucher-then-summarize-btn");
 
-// Footer status while transcription runs: spinner + "n / m images transcribed".
+// Footer status while transcription runs: spinner + "n / m images transcribed"
+// ("read" for OCR).
 function setVoucherBusy(text) {
   voucherStatus.innerHTML = `<span class="voucher-busy"><span class="spinner"></span><span></span></span>`;
   voucherStatus.querySelector(".voucher-busy > span:last-child").textContent = text;
 }
-function setVoucherProgress(current, total) {
+function setVoucherProgress(current, total, verb = "transcribed") {
   const pct = total ? Math.round((current / total) * 100) : 0;
   voucherBar.style.width = `${Math.max(3, pct)}%`;
-  setVoucherBusy(`${current} / ${total} images transcribed`);
+  setVoucherBusy(`${current} / ${total} images ${verb}`);
 }
 function stopVoucherSpinner() {
   const spin = voucherStatus.querySelector(".voucher-busy .spinner");
@@ -1497,9 +1498,12 @@ function appendVoucherRawLog(message) {
 // When nothing at all is transcribed, the species is deleted only if
 // opts.cleanupOnFail is set (New Species, right after creating it); every other
 // caller keeps the species and its images so the user can try again. Callers
-// refresh the species with reloadSpecies() after the run.
+// refresh the species with reloadSpecies() after the run. opts.mode "ocr"
+// reads printed text with Tesseract on this computer instead of Gemini.
 async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
-  openVoucherPanel(`Processing images — ${speciesName.replace(/_/g, " ")}`);
+  const ocr = opts.mode === "ocr";
+  const displayName = speciesName.replace(/_/g, " ");
+  openVoucherPanel(ocr ? `Reading text — ${displayName}` : `Processing images — ${displayName}`);
 
   window.api.offVoucherEvent();
   window.api.onVoucherEvent((msg) => {
@@ -1507,7 +1511,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
       case "progress":
         appendVoucherLog(msg.status, msg.message);
         if (typeof msg.total === "number") {
-          setVoucherProgress(msg.current || 0, msg.total);
+          setVoucherProgress(msg.current || 0, msg.total, ocr ? "read" : "transcribed");
         } else {
           if (msg.status === "start")      { voucherBar.style.width = "3%"; setVoucherBusy(msg.message || "Starting…"); }
           if (msg.status === "processing") voucherBar.style.width = "40%";
@@ -1574,7 +1578,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
     }
   });
 
-  const result = await window.api.runVoucherPipeline(rootDir, speciesName);
+  const result = await window.api.runVoucherPipeline(rootDir, speciesName, { mode: opts.mode });
   if (result && result.error) {
     appendVoucherLog("error", result.error);
     voucherClose.disabled    = false;

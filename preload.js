@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld("api", {
   resolvePics:     (r, s)   => ipcRenderer.invoke("resolve-pics", r, s),
   readSpecimens:   (r, s)   => ipcRenderer.invoke("read-specimens", r, s),
   refreshSpecies:  (r, s)   => ipcRenderer.invoke("refresh-species", r, s),
-  pendingImages:   (r, s)   => ipcRenderer.invoke("pending-images", r, s),
+  pendingImages:   (r, s, o) => ipcRenderer.invoke("pending-images", r, s, o),
 
   // API key & credentials
   getOutputRoot:      ()        => ipcRenderer.invoke("get-output-root"),
@@ -42,7 +42,7 @@ contextBridge.exposeInMainWorld("api", {
   copyImagesToPics:   (r,s,ps)  => ipcRenderer.invoke("copy-images-to-pics", r, s, ps),
 
   // Voucher pipeline (native JS: vouchervision-emulator by default)
-  runVoucherPipeline: (r,s)     => ipcRenderer.invoke("run-voucher-pipeline", r, s),
+  runVoucherPipeline: (r,s,o)   => ipcRenderer.invoke("run-voucher-pipeline", r, s, o),
   onVoucherEvent:     (cb)      => ipcRenderer.on("voucher-event", (_e,msg) => cb(msg)),
   offVoucherEvent:    ()        => ipcRenderer.removeAllListeners("voucher-event"),
 

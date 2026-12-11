@@ -10,6 +10,7 @@ const vvClient     = require("./vouchervision-client");
 const vvEmulator   = require("./vouchervision-emulator");
 const imageNormalize = require("./image-normalize");
 const geminiClient = require("./gemini-client");
+const ocrTesseract = require("./ocr-tesseract");
 
 let mainWindow;
 let activeRun   = null; // { type, cancel, controller } while a native pipeline runs
@@ -523,11 +524,68 @@ function scanPics(rootDir, speciesName) {
 }
 
 // How many images in pics/ have no transcription result (<stem>.json) yet, i.e.
-// what the next transcription run would process. Only reads the folder.
-function countPendingImages(rootDir, speciesName) {
+// what the next transcription run in `mode` would process. Only reads the folder.
+function countPendingImages(rootDir, speciesName, mode = "gemini") {
   const speciesDir = path.join(rootDir, speciesName);
+  const noText = mode === "ocr" ? noTextStems(speciesDir) : new Set();
   return Object.keys(scanPics(rootDir, speciesName))
-    .filter(stem => !fs.existsSync(path.join(speciesDir, `${stem}.json`))).length;
+    .filter(stem => !noText.has(stem) && !fs.existsSync(path.join(speciesDir, `${stem}.json`))).length;
+}
+
+// ── Transcription modes ───────────────────────────────────────────────────────
+// "gemini": herbarium labels read into fields by Gemini (the VoucherVision
+// emulator or server, as configured). "ocr": printed text such as textbook
+// pages, read by Tesseract on this computer without any network access.
+const TRANSCRIBE_MODES = ["gemini", "ocr"];
+
+// The mode a renderer asked for in `opts` ({ mode }): "gemini" when it is
+// missing, null when it is not a known mode.
+function transcribeMode(opts) {
+  if (opts == null) return "gemini";
+  if (typeof opts !== "object") return null;
+  const mode = opts.mode == null ? "gemini" : opts.mode;
+  return TRANSCRIBE_MODES.includes(mode) ? mode : null;
+}
+
+// ── Images OCR found no text in ───────────────────────────────────────────────
+// An image in which OCR recognized no text (a blank page, the back of a sheet)
+// gets no <stem>.json, so it would stay "not transcribed yet" for good and keep
+// the species page's retry box on screen. OCR runs therefore list it in
+// <species>/vv_run/ocr_no_text.json (in a subfolder, so it is never counted as
+// a specimen), matched by stem like <stem>.json. For OCR it is then no longer
+// pending: OCR runs skip it and the OCR-mode count leaves it out. A Gemini run
+// still tries it, as Gemini may read what Tesseract cannot. Adding an image
+// with the same name again takes it off the list, so the new copy is read.
+const NO_TEXT_LIST = path.join("vv_run", "ocr_no_text.json");
+const stemOf = f => path.basename(f, path.extname(f));
+
+// The listed file names; [] when there is no list or it cannot be read.
+function readNoText(speciesDir) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(speciesDir, NO_TEXT_LIST), "utf-8"));
+    return Array.isArray(data && data.files) ? data.files.filter(f => typeof f === "string") : [];
+  } catch (_) { return []; }
+}
+
+function noTextStems(speciesDir) {
+  return new Set(readNoText(speciesDir).map(stemOf));
+}
+
+// Throws if the list cannot be written.
+function writeNoText(speciesDir, files) {
+  fs.mkdirSync(path.join(speciesDir, "vv_run"), { recursive: true });
+  fs.writeFileSync(path.join(speciesDir, NO_TEXT_LIST), JSON.stringify({ files: [...new Set(files)].sort() }, null, 2));
+}
+
+function markNoText(speciesDir, file) {
+  const files = readNoText(speciesDir);
+  if (!files.includes(file)) writeNoText(speciesDir, [...files, file]);
+}
+
+function unmarkNoText(speciesDir, stems) {
+  const files = readNoText(speciesDir);
+  const keep  = files.filter(f => !stems.includes(stemOf(f)));
+  if (keep.length !== files.length) writeNoText(speciesDir, keep);
 }
 
 function scanSpecimens(rootDir, speciesName) {
@@ -726,14 +784,17 @@ handleApp("resolve-pics", async (_e, rootDir, speciesName) => {
 });
 
 // ── IPC: pending-images ───────────────────────────────────────────────────────
-// Number of the species' images not transcribed yet. Read-only (refresh-species
-// rewrites the species' rows), so it is cheap enough to call on every selection.
-handleApp("pending-images", async (_e, rootDir, speciesName) => {
+// Number of the species' images not transcribed yet, for a run in opts.mode
+// (default "gemini"). Read-only (refresh-species rewrites the species' rows), so
+// it is cheap enough to call on every selection.
+handleApp("pending-images", async (_e, rootDir, speciesName, opts) => {
   try {
     const user = requireUser();
+    const mode = transcribeMode(opts);
+    if (!mode) return 0;
     if (!speciesDirIn(rootDir, speciesName)) return 0;
     if (!db.getSpeciesByName(user.id, speciesName, rootDir)) return 0;
-    return countPendingImages(rootDir, speciesName);
+    return countPendingImages(rootDir, speciesName, mode);
   } catch (err) { return 0; }
 });
 
@@ -1060,7 +1121,6 @@ handleApp("copy-images-to-pics", async (_e, rootDir, speciesName, imagePaths) =>
     const picsDir    = path.join(speciesDir, "pics");
     if (!fs.existsSync(picsDir)) fs.mkdirSync(picsDir, { recursive: true });
 
-    const stemOf = (f) => path.basename(f, path.extname(f));
     const transcribed = new Set(
       fs.readdirSync(speciesDir).filter(f => f.endsWith(".json") && !f.startsWith("red_list_summary")).map(stemOf)
     );
@@ -1072,6 +1132,8 @@ handleApp("copy-images-to-pics", async (_e, rootDir, speciesName, imagePaths) =>
       fs.copyFileSync(src, path.join(picsDir, name));
       copied.push(name);
     }
+    // A new copy of an image OCR found no text in gets read again.
+    if (copied.length) { try { unmarkNoText(speciesDir, copied.map(stemOf)); } catch (_) {} }
     return { ok: true, copied, skipped };
   } catch (err) {
     return { error: err.message };
@@ -1090,8 +1152,11 @@ handleApp("pick-images", async () => {
 
 // ── IPC: run-voucher-pipeline ─────────────────────────────────────────────────
 // Native path: vouchervision-emulator/ (default) or the remote VoucherVisionGO
-// client. Emits the "voucher-event" messages the renderer consumes
+// client, or in mode "ocr" Tesseract on this computer. Emits the
+// "voucher-event" messages the renderer consumes
 // (start / processing / complete / error / done / closed).
+
+const OCR_BACKEND_LABEL = "Tesseract OCR (English, on this computer)";
 
 const VV_MIME = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
@@ -1110,20 +1175,26 @@ function stripVvBase64(dict) {
   return copy;
 }
 
-async function runVoucherNative(rootDir, speciesName) {
+// mode "gemini": the emulator or the server, as configured; mode "ocr": one
+// image at a time with Tesseract, no key, token or network needed.
+async function runVoucherNative(rootDir, speciesName, { mode = "gemini" } = {}) {
   const send = (msg) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("voucher-event", msg); };
+  const ocr = mode === "ocr";
   const settings = loadSettings();
   const vv = buildVvConfig(settings);
   const useEmulator = vv.backend !== "remote";
   const emulatorCfg = useEmulator ? buildEmulatorConfig(vv) : null;
 
-  if (useEmulator) {
+  if (ocr) {
+    // Tesseract reads on this computer: nothing to check.
+  } else if (useEmulator) {
     if (!vv.geminiApiKey) { send({ event: "fatal", message: "No Gemini API key set. Add it in Settings." }); send({ event: "closed", code: 1 }); return; }
   } else {
     if (!vv.apiKey)      { send({ event: "fatal", message: "No VoucherVision auth token set (authToken in settings.json)." }); send({ event: "closed", code: 1 }); return; }
     if (!vv.apiBaseUrl)  { send({ event: "fatal", message: "No VoucherVision server URL set (vouchervision.apiBaseUrl in settings)." }); send({ event: "closed", code: 1 }); return; }
   }
-  const backendLabel = useEmulator ? `local emulator (${vv.engines} → ${vv.llmModel})` : "VoucherVisionGO server";
+  const backendLabel = ocr ? OCR_BACKEND_LABEL
+    : useEmulator ? `local emulator (${vv.engines} → ${vv.llmModel})` : "VoucherVisionGO server";
 
   const speciesDir = path.join(rootDir, speciesName);
   const picsDir    = path.join(speciesDir, "pics");
@@ -1159,19 +1230,50 @@ async function runVoucherNative(rootDir, speciesName) {
   const skipped = already.length;
   images = images.filter(img => !already.includes(img));
   if (skipped) send({ event: "log", message: `Skipping ${skipped} already-transcribed image(s).` });
+  // OCR found no text in these on an earlier run (see markNoText).
+  const noText = ocr ? noTextStems(speciesDir) : new Set();
+  const blank  = images.filter(img => noText.has(stemOf(img))).length;
+  if (blank) {
+    images = images.filter(img => !noText.has(stemOf(img)));
+    send({ event: "log", message: `Skipping ${blank} image(s) in which OCR found no text before.` });
+  }
   if (!images.length) {
     activeRun = null;
-    send({ event: "progress", status: "complete", message: `All ${skipped} image(s) are already transcribed — nothing new to process.` });
+    send({ event: "progress", status: "complete", message: blank
+      ? `Nothing new to process: ${skipped} image(s) already transcribed, ${blank} with no text found before.`
+      : `All ${skipped} image(s) are already transcribed — nothing new to process.` });
     send({ event: "done", succeeded: 0, failed: 0 });
     send({ event: "closed", code: 0 });
     return;
+  }
+
+  // OCR: one Tesseract worker for the run. Cancel stops it at once, and it is
+  // stopped when the run ends, however it ends. It never falls back to the network.
+  let engine = null;
+  if (ocr && !run.cancel) {
+    send({ event: "log", message: "Starting Tesseract OCR…" });
+    engine = ocrTesseract.createOcrEngine({ cacheDir: path.join(app.getPath("userData"), "tessdata") });
+    const stop = () => { engine.terminate(); };
+    if (run.controller.signal.aborted) stop();
+    else run.controller.signal.addEventListener("abort", stop, { once: true });
+    try {
+      await engine.ready;
+    } catch (err) {
+      await engine.terminate();
+      activeRun = null;
+      if (!run.cancel) send({ event: "fatal", message: `Could not start Tesseract: ${err.message}` });
+      send({ event: "closed", code: 1 });
+      return;
+    }
   }
 
   // Emulator: every image is launched at once; two shared limiters gate the
   // stages (resize ×prepConcurrency, Gemini calls ×geminiConcurrency) so OCR
   // calls for early images overlap with resizing of later ones.
   let n;
-  if (useEmulator) {
+  if (ocr) {
+    n = 1; // strictly one image at a time
+  } else if (useEmulator) {
     const prepN   = Math.max(1, Math.min(vv.prepConcurrency || 4, images.length));
     const geminiN = Math.max(1, Math.min(vv.geminiConcurrency || 4, images.length));
     emulatorCfg.prepLimit   = vvEmulator.createLimiter(prepN);
@@ -1184,7 +1286,9 @@ async function runVoucherNative(rootDir, speciesName) {
   // spinner, "n / m" counter and progress bar.
   send({ event: "progress", status: "start", message: `Processing ${images.length} image(s)…`, current: 0, total: images.length });
   send({ event: "log", message: `Backend: ${backendLabel}` });
-  send({ event: "progress", status: "processing", message: `Transcribing ${images.length} image(s) with Gemini — this may take a few minutes…`, current: 0, total: images.length });
+  send({ event: "progress", status: "processing", message: ocr
+    ? `Reading the text in ${images.length} image(s) on this computer…`
+    : `Transcribing ${images.length} image(s) with Gemini — this may take a few minutes…`, current: 0, total: images.length });
 
   let ok = 0, fail = 0;
   const total = images.length;
@@ -1196,9 +1300,32 @@ async function runVoucherNative(rootDir, speciesName) {
       if (idx >= images.length) break;
       const img  = images[idx];
       const stem = path.basename(img, path.extname(img));
-      // Remote: one submit per worker, so announce each. Emulator: all are queued at once,
+      // Remote and OCR: one image per worker, so announce each. Emulator: all are queued at once,
       // so only the per-image completion lines below are emitted.
-      if (!useEmulator) send({ event: "progress", status: "processing", message: `[${idx + 1}/${total}] ${img}`, current: finished(), total });
+      if (ocr || !useEmulator) send({ event: "progress", status: "processing", message: `[${idx + 1}/${total}] ${img}`, current: finished(), total });
+      if (ocr) {
+        try {
+          const imgPath = path.join(picsDir, img);
+          // Upright, at most 16 MP, and without EXIF, so Tesseract cannot turn it again.
+          const { text } = await engine.recognize(ocrTesseract.imageForOcr(await fs.promises.readFile(imgPath)));
+          if (!text) {
+            fail++;
+            send({ event: "progress", status: "warn", message: `${img}: no text recognized`, current: finished(), total });
+            try { markNoText(speciesDir, img); }
+            catch (err) { send({ event: "log", message: `Could not record that ${img} has no text (${err.message}).` }); }
+            continue;
+          }
+          const out = { filename: img, transcription_engine: ocrTesseract.ENGINE_NAME, ocr: text, formatted_json: {} };
+          fs.writeFileSync(path.join(speciesDir, `${stem}.json`), JSON.stringify(out, null, 2));
+          ok++;
+          send({ event: "progress", status: "processing", message: `[${finished()}/${total}] ${img} — done ✓`, current: finished(), total });
+        } catch (err) {
+          if (run.cancel) break;
+          fail++;
+          send({ event: "progress", status: "warn", message: `${img}: could not read the text (${err.message})`, current: finished(), total });
+        }
+        continue;
+      }
       try {
         const imgPath = path.join(picsDir, img);
         const mimeType = VV_MIME[path.extname(img).toLowerCase()] || "application/octet-stream";
@@ -1233,7 +1360,11 @@ async function runVoucherNative(rootDir, speciesName) {
     }
   };
 
-  await Promise.all(Array.from({ length: n }, () => worker()));
+  try {
+    await Promise.all(Array.from({ length: n }, () => worker()));
+  } finally {
+    if (engine) await engine.terminate(); // no worker thread outlives the run
+  }
 
   activeRun = null;
   // The renderer logs "cancelled" itself; just close the stream.
@@ -1241,32 +1372,43 @@ async function runVoucherNative(rootDir, speciesName) {
   if (ok === 0 && skipped === 0) {
     // Nothing transcribed, ever (cleanup). The renderer deletes the species only
     // if it created it for this run; otherwise it keeps it and its images.
-    send({ event: "progress", status: "complete", message: `No specimens could be transcribed (${fail} failed).` });
+    send({ event: "progress", status: "complete", message: ocr
+      ? `No text could be read (${fail} failed).`
+      : `No specimens could be transcribed (${fail} failed).` });
     send({ event: "done", succeeded: 0, failed: fail, cleanup: true });
     send({ event: "closed", code: 0 });
     return;
   }
   if (ok === 0) {
     // Only the newly added images failed; the species keeps its earlier specimens.
-    send({ event: "error", message: `No new specimens could be transcribed (${fail} failed).` });
+    send({ event: "error", message: ocr
+      ? `No text could be read in the new images (${fail} failed).`
+      : `No new specimens could be transcribed (${fail} failed).` });
     send({ event: "closed", code: 1 });
     return;
   }
-  send({ event: "progress", status: "complete", message: `Done — ${ok}/${total} ${skipped ? "new " : ""}specimen(s) transcribed successfully${fail ? `, ${fail} failed` : ""}`, current: total, total });
+  send({ event: "progress", status: "complete", message: ocr
+    ? `Done — text read in ${ok}/${total} ${skipped ? "new " : ""}image(s)${fail ? `, ${fail} failed` : ""}`
+    : `Done — ${ok}/${total} ${skipped ? "new " : ""}specimen(s) transcribed successfully${fail ? `, ${fail} failed` : ""}`, current: total, total });
   send({ event: "done", succeeded: ok, failed: fail });
   send({ event: "closed", code: 0 });
 }
 
-handleApp("run-voucher-pipeline", async (_e, rootDir, speciesName) => {
+// opts.mode: "gemini" (default) or "ocr"; OCR needs no key or token.
+handleApp("run-voucher-pipeline", async (_e, rootDir, speciesName, opts) => {
   if (activeRun) return { error: "A pipeline is already running." };
-  const settings = loadSettings();
-  const vv = buildVvConfig(settings);
-  if (vv.backend === "remote") {
-    if (!settings.authToken) return { error: "No VoucherVision auth token set (authToken in settings.json)." };
-  } else if (!settings.geminiApiKey) {
-    return { error: "No Gemini API key set. Add it in Settings." };
+  const mode = transcribeMode(opts);
+  if (!mode) return { error: "Unknown transcription mode." };
+  if (mode === "gemini") {
+    const settings = loadSettings();
+    const vv = buildVvConfig(settings);
+    if (vv.backend === "remote") {
+      if (!settings.authToken) return { error: "No VoucherVision auth token set (authToken in settings.json)." };
+    } else if (!settings.geminiApiKey) {
+      return { error: "No Gemini API key set. Add it in Settings." };
+    }
   }
-  try { await runVoucherNative(rootDir, speciesName); return { ok: true }; }
+  try { await runVoucherNative(rootDir, speciesName, { mode }); return { ok: true }; }
   catch (err) { return { error: err.message }; }
 });
 
