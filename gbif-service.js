@@ -350,18 +350,25 @@ function libraryFile(row) {
 }
 
 // Whether `row` still has its library file, so importing it again would be a
-// duplicate. Only a file missing from a library folder that is there counts
-// as gone; any other error, an unavailable folder, or a path outside that
-// folder keeps the row a duplicate.
+// duplicate. A file missing from a library folder that is there counts as
+// gone, and so does a library folder deleted outside the app from an output
+// folder that is there and holds other things (an empty one may be the mount
+// point a disconnected share left behind). Any other error, an unavailable
+// folder, a dangling link, or a path outside the library folder keeps the
+// row a duplicate.
 function hasLibraryFile(row) {
   if (!row || !row.file_path) return false;
   const file = libraryFile(row);
   if (!file) return true;
   try { fs.lstatSync(file); return true; }
-  catch (e) {
-    if (e.code !== "ENOENT") return true;
-    try { return !fs.statSync(path.dirname(file)).isDirectory(); } catch (_) { return true; }
-  }
+  catch (e) { if (e.code !== "ENOENT") return true; }
+  const dir = path.dirname(file);
+  try { return !fs.statSync(dir).isDirectory(); }
+  catch (e) { if (e.code !== "ENOENT") return true; }
+  try { fs.lstatSync(dir); return true; } // a link whose target is unavailable
+  catch (e) { if (e.code !== "ENOENT") return true; }
+  try { return !(fs.statSync(row.root_dir).isDirectory() && fs.readdirSync(row.root_dir).some(n => !n.startsWith("."))); }
+  catch (_) { return true; }
 }
 
 // Library row `id` of root with its file and real format, or { reason } when

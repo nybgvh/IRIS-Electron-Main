@@ -197,18 +197,53 @@ test("a row whose library file was deleted outside the app can be imported again
 }));
 
 test("a library file that is only unavailable, or outside the library folder, still counts as imported", () => withLibrary(async root => {
-  // The whole library folder is gone, as on a disconnected drive.
   const away = await gbif.saveImport(user, root, "113", PNG);
-  fs.rmSync(path.join(root, "_gbif"), { recursive: true });
-  assert.equal((await gbif.getOccurrence(user, root, "113")).duplicate, true);
-  assert.equal((await gbif.saveImport(user, root, "113", JPEG)).duplicate, true);
-  assert.equal(db.getGbifSource(user.id, away.id).file_path, away.file_path);
-  assert.equal(fs.existsSync(path.join(root, "_gbif")), false);
+  const stillImported = async () => {
+    assert.equal((await gbif.getOccurrence(user, root, "113")).duplicate, true);
+    assert.equal((await gbif.saveImport(user, root, "113", JPEG)).duplicate, true);
+    assert.equal(db.getGbifSource(user.id, away.id).file_path, away.file_path);
+  };
+  const library = path.join(root, "_gbif"), moved = `${root}-away`;
+  // The drive or share that holds the output folder is disconnected.
+  fs.renameSync(root, moved);
+  try {
+    await stillImported();
+    assert.equal(fs.existsSync(root), false);
+  } finally { fs.renameSync(moved, root); }
+  // It leaves its mount point behind as an empty folder.
+  fs.renameSync(root, moved);
+  fs.mkdirSync(root);
+  try {
+    await stillImported();
+    assert.deepEqual(fs.readdirSync(root), []);
+  } finally { fs.rmdirSync(root); fs.renameSync(moved, root); }
+  // The library folder is a link to a folder that is not there (links need
+  // extra rights on Windows).
+  if (process.platform !== "win32") {
+    fs.renameSync(library, `${library}-target`);
+    fs.symlinkSync(`${library}-target-gone`, library, "dir");
+    try { await stillImported(); }
+    finally { fs.unlinkSync(library); fs.renameSync(`${library}-target`, library); }
+  }
+  assert.deepEqual(gbifFiles(root), ["GBIF_113.png"]);
   // A row naming a file outside the library folder is never written again.
   const outside = db.createGbifSource({ user_id: user.id, root_dir: root, gbif_id: "114", file_path: path.join(root, "elsewhere.jpg") });
   assert.equal((await gbif.getOccurrence(user, root, "114")).duplicate, true);
   assert.equal((await gbif.saveImport(user, root, "114", JPEG)).duplicate, true);
   assert.equal(db.getGbifSource(user.id, outside.id).file_path, path.join(root, "elsewhere.jpg"));
+}));
+
+test("rows whose whole library folder was deleted outside the app can be imported again", () => withLibrary(async root => {
+  const first = await gbif.saveImport(user, root, "115", PNG);
+  fs.mkdirSync(path.join(root, "Quercus_alba", "pics"), { recursive: true }); // the output folder holds a species
+  fs.rmSync(path.join(root, "_gbif"), { recursive: true }); // deleted in Finder or Explorer
+  assert.equal((await gbif.getOccurrence(user, root, "115")).duplicate, false);
+  const again = await gbif.saveImport(user, root, "115", JPEG);
+  assert.equal(again.imported, true);
+  assert.equal(again.id, first.id);
+  assert.equal(again.citation, first.citation);
+  assert.equal(again.file_path, path.join(root, "_gbif", "GBIF_115.jpg"));
+  assert.deepEqual(gbifFiles(root), ["GBIF_115.jpg"]);
 }));
 
 // A real 3 x 2 TIFF; UTIF writes big-endian files.
