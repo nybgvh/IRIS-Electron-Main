@@ -107,6 +107,7 @@ function createOcrEngine({ cacheDir } = {}) {
   let thread  = null;  // its Node worker thread
   let stopped = null;  // Error once terminate() ran or the thread died
   let reject  = null;  // rejects the start or the recognize in flight
+  let exiting = null;  // settles when terminate() has stopped the thread
 
   const failPending = (err) => { const r = reject; reject = null; if (r) r(err); };
   const threadGone = (err) => { if (!stopped) stopped = err; failPending(stopped); };
@@ -154,9 +155,14 @@ function createOcrEngine({ cacheDir } = {}) {
     async terminate() {
       if (!stopped) stopped = new Error("OCR was stopped.");
       failPending(stopped);
-      const t = thread;
-      thread = null;
-      if (t) { try { await t.terminate(); } catch (_) {} }
+      // Every call waits for the same exit, also one made while an earlier
+      // call (such as Cancel's) is still stopping the thread.
+      if (thread) {
+        const t = thread;
+        thread = null;
+        try { exiting = Promise.resolve(t.terminate()).then(() => {}, () => {}); } catch (_) {}
+      }
+      await exiting;
     },
   };
 }

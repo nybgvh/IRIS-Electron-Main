@@ -248,3 +248,25 @@ test("damaged language data fails the start without an uncaught error", async ()
   }
   assert.deepEqual(uncaught.map((e) => String(e && e.message || e)), []);
 });
+
+test("every terminate() waits until the thread has exited, also one made while Cancel's runs", async () => {
+  // A fresh copy of tesseract.js takes the Worker class when it starts its
+  // first thread, so only this engine's thread is watched.
+  const threads = require("node:worker_threads");
+  const Worker = threads.Worker;
+  const exits = [];
+  threads.Worker = class extends Worker {
+    constructor(...args) { super(...args); this.once("exit", () => exits.push(Date.now())); }
+  };
+  let engine;
+  try { engine = unpackedLayout().createOcrEngine({}); } finally { threads.Worker = Worker; }
+  await engine.ready;
+  const reading = assert.rejects(engine.recognize(TEXT_PNG), /OCR was stopped/);
+  const cancel = engine.terminate(); // Cancel's call, not awaited
+  await engine.terminate();          // the run's own call when it ends
+  assert.equal(exits.length, 1);
+  await reading;
+  await cancel;
+  await engine.terminate();
+  assert.equal(exits.length, 1);
+});
