@@ -2446,7 +2446,10 @@ const GbifPage = (function () {
   function clearTray() {
     const n = g.tray.rows.length;
     if (!n) return;
-    if (!confirm(`Remove all ${n} image${n === 1 ? "" : "s"} from the selection? They stay in References, where you can add them back or delete them.`)) return;
+    const ask = n === 1
+      ? "Remove the image from the selection? It stays in References, where you can add it back or delete it."
+      : `Remove all ${n} images from the selection? They stay in References, where you can add them back or delete them.`;
+    if (!confirm(ask)) return;
     hideFromTray(g.tray.rows.map(row => row.id));
   }
 
