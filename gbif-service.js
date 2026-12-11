@@ -125,8 +125,9 @@ async function getOccurrence(user, rootDir, ref) {
   }
   const { meta } = await fetchMeta(id);
   const existing = db.findGbifByGbifId(user.id, root, id);
-  // A row kept only as a citation (its library file was removed) can be imported again.
-  return { ...meta, duplicate: !!(existing && existing.file_path) };
+  // A row kept only as a citation (its library file was removed), or whose
+  // library file was deleted outside the app, can be imported again.
+  return { ...meta, duplicate: hasLibraryFile(existing) };
 }
 
 /*
@@ -143,7 +144,7 @@ async function saveImport(user, rootDir, ref, imageData) {
   if (!id) throw new Error("Invalid GBIF occurrence id.");
 
   const existing = db.findGbifByGbifId(user.id, root, id);
-  if (existing && existing.file_path) return { ...existing, duplicate: true };
+  if (hasLibraryFile(existing)) return { ...existing, duplicate: true };
 
   const buffer = decodeImage(imageData);
   if (!buffer || !buffer.length) {
@@ -174,7 +175,7 @@ async function saveImport(user, rootDir, ref, imageData) {
   // Another import of this occurrence may have finished while this one waited.
   // From here on nothing awaits, so no other import can interleave.
   const again = db.findGbifByGbifId(user.id, root, id);
-  if (again && again.file_path) return { ...again, duplicate: true };
+  if (hasLibraryFile(again)) return { ...again, duplicate: true };
 
   // The file is complete on disk before its row exists or names it.
   const gbifDir = path.join(root, GBIF_DIRNAME);
@@ -348,6 +349,21 @@ function libraryFile(row) {
   return path.dirname(file) === path.resolve(row.root_dir, GBIF_DIRNAME) ? file : null;
 }
 
+// Whether `row` still has its library file, so importing it again would be a
+// duplicate. Only a file missing from a library folder that is there counts
+// as gone; any other error, an unavailable folder, or a path outside that
+// folder keeps the row a duplicate.
+function hasLibraryFile(row) {
+  if (!row || !row.file_path) return false;
+  const file = libraryFile(row);
+  if (!file) return true;
+  try { fs.lstatSync(file); return true; }
+  catch (e) {
+    if (e.code !== "ENOENT") return true;
+    try { return !fs.statSync(path.dirname(file)).isDirectory(); } catch (_) { return true; }
+  }
+}
+
 // Library row `id` of root with its file and real format, or { reason } when
 // it cannot go into a species project. Reads only the first bytes of the file.
 function inspectSource(user, root, id) {
@@ -515,8 +531,8 @@ async function enumerateSearch(user, rootDir, searchUrl, opts = {}) {
     endOfRecords = !!page.endOfRecords || !(page.results || []).length;
     offset += ENUM_PAGE;
   }
-  // A row kept only as a citation has no library file, so it can be imported again.
-  const existing = new Set(db.listGbifSources(user.id, root).filter(r => r.file_path).map(r => String(r.gbif_id)));
+  // A row kept only as a citation, or whose library file is gone, can be imported again.
+  const existing = new Set(db.listGbifSources(user.id, root).filter(hasLibraryFile).map(r => String(r.gbif_id)));
   for (const o of out) o.already_imported = existing.has(o.gbif_id);
   return { total, occurrences: out, capped: total > out.length };
 }

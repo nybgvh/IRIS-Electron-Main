@@ -168,6 +168,49 @@ test("a row kept only as a citation can be imported again and keeps its citation
   assert.deepEqual([row.id, row.hidden, row.species, row.file_path], [first.id, false, [], again.file_path]);
 }));
 
+test("a row whose library file was deleted outside the app can be imported again", () => withLibrary(async root => {
+  const first = await gbif.saveImport(user, root, "112", PNG);
+  gbif.setHidden(user, root, [first.id], true);
+  fs.unlinkSync(first.file_path); // deleted in Finder or Explorer
+  assert.equal(gbif.list(user, root)[0].usable, false);
+
+  const searched = async () => {
+    const stub = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ count: 1, endOfRecords: true,
+      results: [{ key: 112, media: [{ type: "StillImage", identifier: "https://example.org/image" }] }] }) });
+    try { return (await gbif.enumerateSearch(user, root, "https://www.gbif.org/occurrence/gallery?q=x")).occurrences[0]; }
+    finally { globalThis.fetch = stub; }
+  };
+  assert.equal((await gbif.getOccurrence(user, root, "112")).duplicate, false);
+  assert.equal((await searched()).already_imported, false);
+
+  const again = await gbif.saveImport(user, root, "112", JPEG);
+  assert.equal(again.imported, true);
+  assert.equal(again.id, first.id);
+  assert.equal(again.citation, first.citation);
+  assert.equal(again.file_path, path.join(root, "_gbif", "GBIF_112.jpg"));
+  assert.deepEqual(fs.readFileSync(again.file_path), JPEG);
+  const [row] = gbif.list(user, root);
+  assert.deepEqual([row.id, row.usable, row.hidden, row.species], [first.id, true, false, []]);
+  assert.equal((await gbif.saveImport(user, root, "112", PNG)).duplicate, true);
+  assert.deepEqual(gbifFiles(root), ["GBIF_112.jpg"]);
+}));
+
+test("a library file that is only unavailable, or outside the library folder, still counts as imported", () => withLibrary(async root => {
+  // The whole library folder is gone, as on a disconnected drive.
+  const away = await gbif.saveImport(user, root, "113", PNG);
+  fs.rmSync(path.join(root, "_gbif"), { recursive: true });
+  assert.equal((await gbif.getOccurrence(user, root, "113")).duplicate, true);
+  assert.equal((await gbif.saveImport(user, root, "113", JPEG)).duplicate, true);
+  assert.equal(db.getGbifSource(user.id, away.id).file_path, away.file_path);
+  assert.equal(fs.existsSync(path.join(root, "_gbif")), false);
+  // A row naming a file outside the library folder is never written again.
+  const outside = db.createGbifSource({ user_id: user.id, root_dir: root, gbif_id: "114", file_path: path.join(root, "elsewhere.jpg") });
+  assert.equal((await gbif.getOccurrence(user, root, "114")).duplicate, true);
+  assert.equal((await gbif.saveImport(user, root, "114", JPEG)).duplicate, true);
+  assert.equal(db.getGbifSource(user.id, outside.id).file_path, path.join(root, "elsewhere.jpg"));
+}));
+
 // A real 3 x 2 TIFF; UTIF writes big-endian files.
 function tinyTiff() {
   const UTIF = require("utif2");
