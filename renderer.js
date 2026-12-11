@@ -436,24 +436,36 @@ async function selectSpecies(sp) {
       window.api.readSpecimens(rootDir, sp.name).catch(() => []),
       speciesModeOf(rootDir, sp.name),
     ]);
-    const pending = await window.api.pendingImages(rootDir, sp.name, { mode }).catch(() => 0);
+    // In OCR mode the Gemini count also takes in the images OCR found no text
+    // in: they are no longer pending for OCR, but Gemini may still read them.
+    const [pending, forGemini] = await Promise.all([
+      window.api.pendingImages(rootDir, sp.name, { mode }).catch(() => 0),
+      mode === "ocr" ? window.api.pendingImages(rootDir, sp.name, { mode: "gemini" }).catch(() => 0) : 0,
+    ]);
     // Another species (or folder) was opened while these loaded.
     if (state.active !== sp.name || state.rootDir !== rootDir) return;
-    const hasPending = Number.isInteger(pending) && pending > 0;
-    // The button of the species' mode is the primary one.
+    const toRead = Number.isInteger(pending) && pending > 0 ? pending : 0;
+    const noText = Number.isInteger(forGemini) ? Math.max(0, forGemini - toRead) : 0;
+    const hasPending = toRead > 0 || noText > 0;
+    // The button of the species' mode is the primary one; with only no-text
+    // images left, Gemini is the only button.
+    const primary = toRead ? (mode || "gemini") : "gemini";
     const runBtn = (m, label) =>
-      `<button class="${m === (mode || "gemini") ? "cta-btn" : "btn ghost"}" data-mode="${m}">${label}</button>`;
+      `<button class="${m === primary ? "cta-btn" : "btn ghost"}" data-mode="${m}">${label}</button>`;
     renderMap(specimens);
     els.summaryBody.innerHTML = `
       <div class="no-summary-msg">
         <div class="icon">📄</div>
         <p>No <code>red_list_summary_rd.json</code> found for <em>${sp.displayName}</em>.</p>
         <p style="font-size:12px; margin-top:6px;">Run the assessment pipeline to generate a summary.</p>
+        ${toRead ? `
+        <p><strong>${toRead} image${toRead !== 1 ? "s" : ""}</strong> not transcribed yet.</p>` : ""}
+        ${noText ? `
+        <p>OCR found no text in <strong>${noText} image${noText !== 1 ? "s" : ""}</strong>; Gemini may still read ${noText !== 1 ? "them" : "it"}.</p>` : ""}
         ${hasPending ? `
-        <p><strong>${pending} image${pending !== 1 ? "s" : ""}</strong> not transcribed yet.</p>
         <div class="pending-actions">
           ${runBtn("gemini", "Transcribe labels (Gemini)")}
-          ${runBtn("ocr", "Transcribe text (OCR, offline)")}
+          ${toRead ? runBtn("ocr", "Transcribe text (OCR, offline)") : ""}
         </div>` : ""}
       </div>`;
     els.summaryBody.querySelectorAll(".pending-actions [data-mode]").forEach(btn =>

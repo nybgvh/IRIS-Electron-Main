@@ -1316,6 +1316,14 @@ async function runVoucherNative(rootDir, speciesName, { mode = "gemini" } = {}) 
     images = images.filter(img => !noText.has(stemOf(img)));
     send({ event: "log", message: `Skipping ${blank} image(s) in which OCR found no text before.` });
   }
+  if (!images.length && !skipped) {
+    // Only images OCR found no text in before, and nothing transcribed: not a
+    // success (the species has no records), so the panel offers no summary.
+    activeRun = null;
+    send({ event: "error", message: `OCR found no text in any of the ${blank} image(s) before. Try Transcribe labels (Gemini) on the species page.` });
+    send({ event: "closed", code: 1 });
+    return;
+  }
   if (!images.length) {
     activeRun = null;
     send({ event: "progress", status: "complete", message: blank

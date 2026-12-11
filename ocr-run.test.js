@@ -181,6 +181,23 @@ test("a run where no page has text asks for the same cleanup as a failed Gemini 
   assert.ok(messages(evs, "complete").includes("No text could be read (2 failed)."));
 });
 
+test("pages OCR found no text in stay open to Gemini, and a run with only those is not a success", async () => {
+  const { root } = makeSpecies({ "a.jpg": "BLANK", "b.jpg": "BLANK" });
+  await run(root, { mode: "ocr" });
+  assert.equal(await invoke("pending-images", root, "Carissa_spinarum", { mode: "ocr" }), 0);
+  assert.equal(await invoke("pending-images", root, "Carissa_spinarum", { mode: "gemini" }), 2);
+
+  const before = fakeOcr.engines.length;
+  const { result, events: evs } = await run(root, { mode: "ocr" });
+  assert.deepEqual(result, { ok: true });
+  assert.equal(fakeOcr.engines.length, before);
+  assert.deepEqual(evs.slice(-2), [
+    { channel: "voucher-event", event: "error", message: "OCR found no text in any of the 2 image(s) before. Try Transcribe labels (Gemini) on the species page." },
+    { channel: "voucher-event", event: "closed", code: 1 },
+  ]);
+  assert.ok(!evs.some(e => e.event === "done"));
+});
+
 test("if Tesseract cannot start the run fails with a clear message and nothing is written", async () => {
   const { root, dir } = makeSpecies({ "a.jpg": "TEXT:x" });
   fakeOcr.startError = new Error("ENOENT: no such file or directory, open '/x/eng.traineddata.gz'");
