@@ -115,10 +115,10 @@ function buildRedlistConfig(settings) {
 // ── Native Red List summary generation (ports pipeline.py) ────────────────────
 const REDLIST_SECTION_KEYS = ["taxonomy", "geographic_range", "habitat", "ecology", "use_and_trade", "threats"];
 
-// Red List prompt; buildRedlistPrompt fills {language}, {records} and the two
-// habitat inference slots.
+// Red List prompt; buildRedlistPrompt fills {language}, {records}, the two
+// habitat inference slots and {documentText}.
 const REDLIST_PROMPT_TEMPLATE = `
-You are extracting Red List assessment information from herbarium specimen OCR records.
+You are extracting Red List assessment information from herbarium specimen OCR records.{documentText}
 
 LANGUAGE REQUIREMENT — CRITICAL:
 Write the entire output in {language}. All section text, narratives, labels, and any stated
@@ -220,6 +220,11 @@ Rules for this inference:
 This inference applies ONLY to the IUCN habitat categories. All other sections must still contain only information present in the records.
 `;
 
+// Only when the records include text read by OCR (see buildRedlistRecords);
+// otherwise the slot is empty and the prompt is the one used before.
+const REDLIST_DOCUMENT_TEXT = `
+Records with "record_type": "document_text" are text read from printed literature such as textbook pages, not specimen labels.`;
+
 // One pass with a function replacer: "$&", "$'" and the like in the records or
 // the language stay literal, and inserted text is never searched for slots.
 function buildRedlistPrompt(language, records, rl) {
@@ -228,12 +233,15 @@ function buildRedlistPrompt(language, records, rl) {
     records: JSON.stringify(records, null, 2),
     habitatException: rl.inferHabitat ? REDLIST_HABITAT_EXCEPTION : "",
     habitatInference: rl.inferHabitat ? REDLIST_HABITAT_INFERENCE : "",
+    documentText: records.some(r => r && r.record_type === "document_text") ? REDLIST_DOCUMENT_TEXT : "",
   };
-  return REDLIST_PROMPT_TEMPLATE.replace(/\{(language|records|habitatException|habitatInference)\}/g, (_, key) => slots[key]);
+  return REDLIST_PROMPT_TEMPLATE.replace(/\{(language|records|habitatException|habitatInference|documentText)\}/g, (_, key) => slots[key]);
 }
 
 // onUnreadable(file, reason) is called for each JSON file that cannot be read
-// or parsed; that file is left out of the records.
+// or parsed; that file is left out of the records. Records of text read by OCR
+// (transcription_engine "tesseract…") start with record_type "document_text";
+// all other records keep their shape.
 function buildRedlistRecords(speciesDir, onUnreadable) {
   const files = fs.readdirSync(speciesDir)
     .filter(f => f.endsWith(".json") && f !== "red_list_summary_rd.json" && !f.startsWith("_"));
@@ -242,7 +250,9 @@ function buildRedlistRecords(speciesDir, onUnreadable) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(speciesDir, f), "utf-8"));
       const fmt = data.formatted_json || data;  // wrapped (VVGO/emulator) or flat VoucherVision JSON
+      const documentText = /^tesseract/i.test(String(data.transcription_engine || ""));
       records.push({
+        ...(documentText ? { record_type: "document_text" } : {}),
         filename: f,
         source_image: path.basename(f, ".json"),
         scientificName:           fmt.scientificName ?? null,

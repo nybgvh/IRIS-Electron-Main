@@ -98,3 +98,55 @@ test("records skip files that cannot be read or parsed and report each one", () 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("without OCR records the prompt is exactly the one used before OCR records existed", () => {
+  // sha256 of the prompts that 539d539, before OCR records, built for these records.
+  const crypto = require("node:crypto");
+  const sha = s => crypto.createHash("sha256").update(s).digest("hex");
+  assert.equal(sha(main.build("English", records, { inferHabitat: true })),
+    "b6c6b6f3358c8e07c379c5d4941f361a069a4646b23bb0646dc40a0ad5f8fcfb");
+  assert.equal(sha(main.build("English", records, { inferHabitat: false })),
+    "25e0d3085b06928a39887c5283d8587cb16bbc05bafa99b444fb312781a7e0e1");
+  assert.doesNotMatch(main.build("English", [], { inferHabitat: true }), /document_text|\{documentText\}/);
+});
+
+test("OCR records are tagged document_text, and only then does the prompt say what they are", () => {
+  const os = require("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iris-redlist-"));
+  try {
+    fs.writeFileSync(path.join(dir, "sheet.json"), JSON.stringify({
+      filename: "sheet.jpg", formatted_json: { country: "Kenya", locality: "Nairobi" }, ocr: "label text",
+    }));
+    fs.writeFileSync(path.join(dir, "flat.json"), JSON.stringify({ country: "Peru", transcription_engine: "gemini" }));
+    fs.writeFileSync(path.join(dir, "page.json"), JSON.stringify({
+      filename: "page.jpg", transcription_engine: "tesseract.js 7.0.0 (eng, LSTM)",
+      ocr: "Carissa spinarum is a thorny evergreen shrub.", formatted_json: {},
+    }));
+    const built = main.get("buildRedlistRecords")(dir);
+    const byFile = Object.fromEntries(Array.from(built, r => [r.filename, r]));
+    const herbariumKeys = [
+      "filename", "source_image", "scientificName", "country", "stateProvince", "locality",
+      "decimalLatitude", "decimalLongitude", "inferredGPSConfidence", "habitat", "specimenDescription",
+      "minimumElevationInMeters", "maximumElevationInMeters", "collectionDate", "additionalText", "ocr_text",
+    ];
+    assert.deepEqual(Object.keys(byFile["sheet.json"]), herbariumKeys);
+    assert.deepEqual(Object.keys(byFile["flat.json"]), herbariumKeys);
+    assert.deepEqual(Object.keys(byFile["page.json"]), ["record_type", ...herbariumKeys]);
+    assert.equal(byFile["page.json"].record_type, "document_text");
+    assert.equal(byFile["page.json"].ocr_text, "Carissa spinarum is a thorny evergreen shrub.");
+    assert.equal(byFile["page.json"].country, null);
+
+    const sentence = main.get("REDLIST_DOCUMENT_TEXT");
+    for (const inferHabitat of [true, false]) {
+      const prompt = main.build("Spanish", Array.from(built), { inferHabitat });
+      assert.equal(prompt.split(sentence).length, 2);
+      assert.ok(prompt.startsWith(`\nYou are extracting Red List assessment information from herbarium specimen OCR records.${sentence}\n\nLANGUAGE REQUIREMENT`));
+      assert.match(sentence, /^\nRecords with "record_type": "document_text" are [^\n]*printed literature[^\n]*, not specimen labels\.$/);
+      assert.deepEqual(recordsIn(prompt), JSON.parse(JSON.stringify(Array.from(built))));
+      const herbariumOnly = main.build("Spanish", Array.from(built).filter(r => !r.record_type), { inferHabitat });
+      assert.ok(!herbariumOnly.includes(sentence));
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
