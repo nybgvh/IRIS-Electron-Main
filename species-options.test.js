@@ -200,6 +200,30 @@ test("create-species stores the mode asked for, Gemini by default, and refuses a
   assert.equal(db.getSpeciesMode(alice.id, root, "Carissa_spinarum"), "ocr");
 });
 
+// Counts the saves of the database file while fn runs (as gbif-project.test.js does).
+async function countSaves(fn) {
+  const file = path.join(userData, "redlist.db");
+  const writeFileSync = fs.writeFileSync;
+  let saves = 0;
+  fs.writeFileSync = function (target, ...rest) {
+    if (target === file) saves++;
+    return writeFileSync.call(this, target, ...rest);
+  };
+  try { return { result: await fn(), saves }; } finally { fs.writeFileSync = writeFileSync; }
+}
+
+test("a run stores the mode asked for only when it changes", async () => {
+  const root = makeRoot();
+  fs.mkdirSync(path.join(root, "Carissa_spinarum")); // no pics/: each run stops before reading anything
+  addSpecies(alice, root, "Carissa_spinarum");
+  signIn(alice);
+  const runOcr = () => invoke("run-voucher-pipeline", root, "Carissa_spinarum", { mode: "ocr" });
+  assert.equal((await countSaves(runOcr)).saves, 1);
+  assert.equal(db.getSpeciesMode(alice.id, root, "Carissa_spinarum"), "ocr");
+  assert.equal((await countSaves(runOcr)).saves, 0); // unchanged: the database is not saved again
+  assert.equal(db.getSpeciesMode(alice.id, root, "Carissa_spinarum"), "ocr");
+});
+
 test("another account on the same folder gets Gemini; a species it does not have, too", async () => {
   const root = makeRoot();
   const dir = path.join(root, "Carissa_spinarum");

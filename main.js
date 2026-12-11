@@ -604,9 +604,13 @@ function speciesMode(user, rootDir, speciesName, asked) {
 }
 
 // Stores the mode of a species for its later runs. Never throws: a mode that
-// was not stored only means later runs fall back to the other rules.
+// was not stored only means later runs fall back to the other rules. An
+// unchanged mode is not written again (every write saves the whole database).
 function storeSpeciesMode(user, rootDir, speciesName, mode) {
-  try { db.setSpeciesMode(user.id, rootDir, speciesName, mode); }
+  try {
+    if (db.getSpeciesMode(user.id, rootDir, speciesName) === mode) return;
+    db.setSpeciesMode(user.id, rootDir, speciesName, mode);
+  }
   catch (err) { console.warn(`[IRIS] Could not store the transcription mode of ${speciesName}: ${err.message}`); }
 }
 
