@@ -613,32 +613,14 @@ handleApp("load-folder-from-db", (_e, rootDir) => {
 });
 
 // ── IPC: pick-folder ──────────────────────────────────────────────────────────
-// True when two path strings name the same folder, ignoring separator style,
-// trailing separators, symlinks and (on Windows) letter case.
-function samePath(a, b) {
-  const canon = p => {
-    let r = path.resolve(p);
-    try { r = fs.realpathSync(r); } catch (_) {}
-    return process.platform === "win32" ? r.toLowerCase() : r;
-  };
-  return canon(a) === canon(b);
-}
-
 handleApp("pick-folder", async () => {
   const user = requireUser();
-  const settings = loadSettings();
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory"], title: "Select IRIS Output Folder",
-    defaultPath: settings.outputRoot || undefined,
   });
   if (result.canceled || !result.filePaths.length) return null;
 
-  // load-output-root and create-species look species up by the saved
-  // outputRoot string, so store rows under that string when it names the
-  // chosen folder.
-  const chosen  = result.filePaths[0];
-  const rootDir = settings.outputRoot && samePath(settings.outputRoot, chosen)
-    ? settings.outputRoot : chosen;
+  const rootDir = result.filePaths[0];
   // Skip hidden folders and app folders such as the GBIF image folder ("_gbif").
   const entries = fs.readdirSync(rootDir, { withFileTypes: true })
     .filter(e => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"));
