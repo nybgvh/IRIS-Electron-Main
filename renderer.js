@@ -1596,7 +1596,15 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
 
   const result = await window.api.runVoucherPipeline(rootDir, speciesName, { mode: opts.mode, keepMode: opts.keepMode === true });
   if (result && result.error) {
+    // The run did not start, or stopped without a "done" or "closed" event (no
+    // key, another run in progress, an unexpected error). No event will end
+    // the busy state, so end it here.
     appendVoucherLog("error", result.error);
+    stopVoucherSpinner();
+    if (voucherClose.disabled) {
+      voucherTitle.textContent  = ocr ? "Could not read the text" : "Could not process the images";
+      voucherStatus.textContent = "The run stopped. See the message above.";
+    }
     voucherClose.disabled    = false;
     voucherCancelBtn.disabled= true;
   }
