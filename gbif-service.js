@@ -574,6 +574,12 @@ function removeBookmark(user, id) {
 function remove(user, id) {
   const row = db.getGbifSource(user.id, id);
   if (!row) throw new Error("GBIF reference not found.");
+  // An offline output folder (unmounted drive, dropped share) makes every
+  // species pics/ folder read as gone, so nothing could tell that a species
+  // still uses this image. Change nothing until the folder is back.
+  let rootOk = false;
+  try { rootOk = fs.statSync(row.root_dir).isDirectory(); } catch (_) { /* unavailable */ }
+  if (!rootOk) throw new Error(`The output folder ${row.root_dir} is not available. Reconnect it, then remove the reference.`);
   const species = linkedSpecies(user, row.root_dir).get(row.id) || [];
   const file = libraryFile(row);
   const shared = file && (db.countOtherGbifFileUses(row.id, row.file_path) > 0 ||

@@ -596,6 +596,27 @@ test("remove() keeps the citation of a row whose species' pics/ folder cannot be
   assert.ok(fs.existsSync(path.join(pics, copy)));
 });
 
+test("remove() changes nothing while the row's output folder is unavailable", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const copy = `GBIF_${a.gbif_id}.jpg`;
+  speciesWith(alice, root, "Quercus_alba", [copy]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", copy);
+  // The drive or share that holds the folder is disconnected.
+  const away = `${root}-away`;
+  fs.renameSync(root, away);
+  try {
+    assert.throws(() => gbif.remove(alice, a.id), /The output folder .* is not available/);
+  } finally { fs.renameSync(away, root); }
+  const row = db.getGbifSource(alice.id, a.id);
+  assert.equal(row.file_path, a.file_path);
+  assert.equal(row.citation, a.citation);
+  assert.deepEqual(db.listGbifLinks(alice.id, root).filter(l => l.gbif_source_id === a.id).map(l => l.species_name), ["Quercus_alba"]);
+  assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
+  assert.ok(fs.existsSync(path.join(root, "Quercus_alba", "pics", copy)));
+  assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_alba"]);
+});
+
 test("remove() keeps a library file that another account's row still uses", () => {
   const root = makeRoot();
   const a = libraryImage(alice, root);
