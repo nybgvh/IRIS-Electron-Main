@@ -823,6 +823,16 @@ function leftoverNote(dir) {
   return `You can delete this folder yourself. Finder hides it because its name starts with a dot, so paste this path into Finder's Go > Go to Folder (Cmd+Shift+G) or File Explorer's address bar:\n${dir}`;
 }
 
+// Forgets a species in the database: its rows and its links to GBIF library
+// rows, in one transaction, so its library images return to the GBIF
+// selection. The library rows and their files stay.
+function forgetSpecies(user, rootDir, speciesName) {
+  db.transaction(() => {
+    db.deleteSpeciesRows(user.id, speciesName, rootDir);
+    db.unlinkGbifSpecies(user.id, rootDir, speciesName);
+  });
+}
+
 // Folder first, then the DB rows, so a failed delete never leaves a folder
 // that the app has forgotten about.
 handleApp("delete-species", async (_e, rootDir, speciesName) => {
@@ -838,13 +848,13 @@ handleApp("delete-species", async (_e, rootDir, speciesName) => {
     // without touching the disk.
     const speciesDir = speciesDirIn(rootDir, speciesName);
     if (!speciesDir || !fs.existsSync(rootDir)) {
-      db.deleteSpeciesRows(user.id, speciesName, rootDir);
+      forgetSpecies(user, rootDir, speciesName);
       return { ok: true, folderUntouched: true };
     }
 
     const removed = await removeSpeciesFolder(speciesDir);
     if (removed.error) return removed;
-    db.deleteSpeciesRows(user.id, speciesName, rootDir);
+    forgetSpecies(user, rootDir, speciesName);
     return removed;
   } catch (err) {
     return { error: err.message };
