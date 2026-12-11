@@ -1154,29 +1154,6 @@ document.getElementById("browse-root-btn").addEventListener("click", async () =>
   if (typeof folder === "string" && folder) document.getElementById("output-root-input").value = folder;
 });
 
-// Registers the species folders in a chosen folder under the signed-in account.
-// Each Firebase account gets its own profile, so data created under the old
-// local login has to be imported once this way. The species list shows only
-// the saved output root, so the imported folder becomes the output root. The
-// modal stays open so other unsaved Settings edits are kept.
-document.getElementById("import-folders-btn").addEventListener("click", async () => {
-  const result = await window.api.pickFolder();
-  if (!result) return;
-  if (result.error) { alert(result.error); return; }
-  const saved = await window.api.getOutputRoot();
-  if (saved && saved.error) { alert(saved.error); return; }
-  if (result.rootDir !== saved) {
-    if (saved && !confirm(`Make ${result.rootDir} the output root? The species list shows only the output root's species.`)) {
-      alert(`The species were added to your account. They appear when ${result.rootDir} is the output root.`);
-      return;
-    }
-    const r = await window.api.setOutputRoot(result.rootDir);
-    if (r && r.error) { alert(`Could not save the output root: ${r.error}`); return; }
-  }
-  document.getElementById("output-root-input").value = result.rootDir;
-  await loadFromOutputRoot();
-});
-
 function closeSettings() { settingsModal.classList.add("hidden"); }
 settingsBackdrop.addEventListener("click", closeSettings);
 settingsClose.addEventListener("click", closeSettings);
