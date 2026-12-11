@@ -814,6 +814,21 @@ function formatSectionContent(raw) {
 // Same photo icon as the "Add Images to Project" button.
 const SOURCE_ICON = `<svg class="source-ref-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
 
+// The file:// URL of an absolute local path (macOS, Linux, Windows drive or
+// UNC path), or null. Each path segment is percent-encoded, so file and
+// folder names containing #, %, ? or spaces still load.
+function fileUri(p) {
+  if (!p) return null;
+  const s = String(p).replace(/\\/g, "/");
+  const enc = (rest) => rest.split("/").map(encodeURIComponent).join("/");
+  if (s.startsWith("//")) {                 // \\server\share\… → file://server/share/…
+    const [host, ...rest] = s.slice(2).split("/");
+    return `file://${host}/${enc(rest.join("/"))}`;
+  }
+  const drive = /^[A-Za-z]:(?=\/)/.exec(s); // C:\… → file:///C:/…
+  return drive ? `file:///${drive[0]}${enc(s.slice(2))}` : `file://${enc(s)}`;
+}
+
 function injectThumbnails(html) {
   // Match "source_image:" followed by a comma-separated list of hex-like stems
   return html.replace(
@@ -827,7 +842,7 @@ function injectThumbnails(html) {
         if (!filePath) {
           return `<span class="img-stem missing" title="Image not found: ${cleanStem}">${cleanStem}</span>`;
         }
-        const uri = "file://" + filePath.replace(/\\/g, "/");
+        const uri = fileUri(filePath);
         // Inline citation: photo icon + file name. Hover shows a thumbnail
         // (#source-preview); click opens the lightbox.
         return `<span class="source-ref" role="button" tabindex="0" data-src="${uri}" data-name="${cleanStem}">` +
@@ -2413,7 +2428,6 @@ const ReferencesPage = (function () {
     }[c]));
   }
   function fmtDate(s) { return s ? String(s).replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", " UTC") : "—"; }
-  function fileUri(p) { return p ? "file://" + String(p).replace(/\\/g, "/") : null; }
 
   async function load() {
     if (!state.rootDir) { r.rows = []; return; }
