@@ -664,6 +664,26 @@ test("remove() of a row whose species was deleted outside the app still frees it
   assert.equal(fs.existsSync(a.file_path), false);
 });
 
+test("remove() of a linked row frees it after its species and the library folder were deleted outside the app", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  speciesWith(alice, root, "Quercus_alba", [`GBIF_${a.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
+  const cited = libraryImage(alice, root);
+  speciesWith(alice, root, "Quercus_coccinea", [`GBIF_${cited.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, cited.id, "Quercus_coccinea", `GBIF_${cited.gbif_id}.jpg`);
+  db.clearGbifFilePath(alice.id, cited.id); // kept only as a citation
+  speciesWith(alice, root, "Quercus_rubra", ["own_photo.jpg"]);
+  for (const dir of ["_gbif", "Quercus_alba", "Quercus_coccinea"]) fs.rmSync(path.join(root, dir), { recursive: true });
+
+  for (const r of [a, cited]) {
+    assert.deepEqual(gbif.remove(alice, r.id), { ok: true });
+    assert.equal(db.getGbifSource(alice.id, r.id), null);
+    assert.deepEqual(db.listGbifLinks(alice.id, root).filter(l => l.gbif_source_id === r.id), []);
+  }
+  assert.ok(fs.existsSync(path.join(root, "Quercus_rubra", "pics", "own_photo.jpg")));
+});
+
 test("remove() keeps a library file that another account's row still uses", () => {
   const root = makeRoot();
   const a = libraryImage(alice, root);

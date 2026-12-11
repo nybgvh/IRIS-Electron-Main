@@ -620,12 +620,13 @@ function remove(user, id) {
   const species = linkedSpecies(user, row.root_dir).get(row.id) || [];
   // A disconnected share can leave its mount point behind as an empty folder,
   // which passes the check above. When the database still links this row to a
-  // species whose copy the folder no longer shows, the library folder (which
-  // saveImport makes for every row) must be there too.
+  // species whose copy the folder no longer shows, the output folder must hold
+  // something other than dot-files, as in hasLibraryFile(). A species or
+  // library folder deleted outside the app then still frees the row.
   if (!species.length && db.listGbifLinks(user.id, row.root_dir).some(l => l.gbif_source_id === row.id)) {
-    let libraryOk = false;
-    try { libraryOk = fs.statSync(path.join(row.root_dir, GBIF_DIRNAME)).isDirectory(); } catch (_) { /* unavailable */ }
-    if (!libraryOk) throw unavailable();
+    let filled = false;
+    try { filled = fs.readdirSync(row.root_dir).some(n => !n.startsWith(".")); } catch (_) { /* unavailable */ }
+    if (!filled) throw unavailable();
   }
   const file = libraryFile(row);
   const shared = file && (db.countOtherGbifFileUses(row.id, row.file_path) > 0 ||
