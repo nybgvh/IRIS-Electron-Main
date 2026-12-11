@@ -166,3 +166,111 @@ test("hiding and linking many rows saves the database once", () => {
   assert.equal(db.listGbifLinks(1, root).length, 20);
   assert.ok(db.listGbifLibrary(1, root).every(r => r.hidden === 0));
 });
+
+// ── gbif-service.js ───────────────────────────────────────────────────────────
+
+const gbif = require("./gbif-service");
+
+const pad = (bytes, n = 32) => Buffer.concat([Buffer.from(bytes), Buffer.alloc(Math.max(0, n - bytes.length))]);
+const JPEG = pad([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const PNG  = pad([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+const GIF  = pad([...Buffer.from("GIF89a"), 0x01, 0x00, 0x01, 0x00, 0x00, 0x00]);
+const WEBP = pad([...Buffer.from("RIFF"), 0x24, 0x00, 0x00, 0x00, ...Buffer.from("WEBPVP8 ")]);
+
+const alice = { id: 11 }, bob = { id: 12 };
+const roots = [];
+test.after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }); });
+
+// An output folder with a library folder, as saveImport() leaves it.
+function makeRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "iris-links-root-"));
+  roots.push(root);
+  fs.mkdirSync(path.join(root, "_gbif"));
+  return root;
+}
+
+// A library row of `user` in root whose file holds `bytes` (no file if null).
+function libraryImage(user, root, bytes = JPEG, name) {
+  const gbifId = String(nextGbifId++);
+  const filePath = path.join(root, "_gbif", name || `GBIF_${gbifId}.jpg`);
+  if (bytes) fs.writeFileSync(filePath, bytes);
+  return db.createGbifSource({
+    user_id: user.id, root_dir: root, gbif_id: gbifId, file_path: filePath,
+    occurrence_url: `https://gbif.org/occurrence/${gbifId}`, image_url: `https://example.org/${gbifId}.jpg`,
+    citation: `Test herbarium (2026). https://gbif.org/occurrence/${gbifId}`,
+    scientific_name: "Quercus alba L.", catalog_number: `NY${gbifId}`, country: "United States",
+    raw_json: JSON.stringify({ key: gbifId }),
+  });
+}
+
+// A species of root whose pics/ holds copies named `files`.
+function speciesWith(user, root, name, files = []) {
+  fs.mkdirSync(path.join(root, name, "pics"), { recursive: true });
+  for (const f of files) fs.writeFileSync(path.join(root, name, "pics", f), JPEG);
+  return addSpecies(user.id, root, name);
+}
+
+const listTree = dir => fs.readdirSync(dir, { recursive: true }).map(String).sort();
+
+test("list() names the species that hold each row, per user", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root), b = libraryImage(alice, root), c = libraryImage(bob, root);
+  speciesWith(alice, root, "Quercus_alba", [`GBIF_${a.gbif_id}.jpg`]);
+  speciesWith(bob, root, "Quercus_alba", [`GBIF_${c.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
+  db.linkGbifToSpecies(bob.id, root, c.id, "Quercus_alba", `GBIF_${c.gbif_id}.jpg`);
+
+  const mine = gbif.list(alice, root);
+  assert.deepEqual(mine.map(r => [r.id, r.species, r.hidden]).sort((x, y) => x[0] - y[0]),
+    [[a.id, ["Quercus_alba"], false], [b.id, [], false]]);
+  assert.ok(mine.every(r => !("raw_json" in r) && r.user_id === alice.id));
+  assert.deepEqual(gbif.list(bob, root).map(r => [r.id, r.species]), [[c.id, ["Quercus_alba"]]]);
+  // A second user of the same folder sees none of the first user's rows or links.
+  assert.deepEqual(gbif.list({ id: 13 }, root), []);
+});
+
+test("a species deleted outside the app, or a new one with its name, frees its images", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const file = `GBIF_${a.gbif_id}.jpg`;
+  speciesWith(alice, root, "Quercus_alba", [file]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", file);
+  assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_alba"]);
+
+  fs.rmSync(path.join(root, "Quercus_alba"), { recursive: true }); // its DB row stays
+  assert.ok(db.getSpeciesByName(alice.id, "Quercus_alba", root));
+  assert.deepEqual(gbif.list(alice, root)[0].species, []);
+
+  speciesWith(alice, root, "Quercus_alba", ["own_photo.jpg"]); // same name, other images
+  assert.deepEqual(gbif.list(alice, root)[0].species, []);
+  fs.writeFileSync(path.join(root, "Quercus_alba", "pics", file), JPEG);
+  assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_alba"]);
+});
+
+test("setHidden() hides and shows only this user's rows of this folder", () => {
+  const root = makeRoot(), other = makeRoot();
+  const a = libraryImage(alice, root), b = libraryImage(bob, root), c = libraryImage(alice, other);
+  assert.deepEqual(gbif.setHidden(alice, root, [a.id, b.id, c.id, 999999], true), { ok: true, changed: 1 });
+  assert.deepEqual(gbif.list(alice, root).map(r => r.hidden), [true]);
+  assert.deepEqual(gbif.list(bob, root).map(r => r.hidden), [false]);
+  assert.deepEqual(gbif.list(alice, other).map(r => r.hidden), [false]);
+  // Bob cannot show Alice's row again.
+  gbif.setHidden(bob, root, [a.id], false);
+  assert.deepEqual(gbif.list(alice, root).map(r => r.hidden), [true]);
+  gbif.setHidden(alice, root, [a.id], false);
+  assert.deepEqual(gbif.list(alice, root).map(r => r.hidden), [false]);
+});
+
+test("setHidden() refuses bad arguments", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  assert.throws(() => gbif.setHidden(alice, "", [a.id], true), /No output folder is open/);
+  assert.throws(() => gbif.setHidden(alice, root, [], true), /No library images were selected/);
+  assert.throws(() => gbif.setHidden(alice, root, "1", true), /No library images were selected/);
+  assert.throws(() => gbif.setHidden(alice, root, Array(5001).fill(a.id), true), /At most 5000/);
+  for (const bad of [[1.5], ["1"], [0], [-1], [null], [Number.MAX_SAFE_INTEGER + 1]]) {
+    assert.throws(() => gbif.setHidden(alice, root, bad, true), /Invalid library image id/, JSON.stringify(bad));
+  }
+  assert.throws(() => gbif.setHidden(alice, root, [a.id], "yes"), /Invalid hidden flag/);
+  assert.equal(gbif.list(alice, root)[0].hidden, false);
+});

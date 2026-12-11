@@ -248,9 +248,62 @@ function sniffImage(buf) {
   return null;
 }
 
+// The library rows of rootDir (without raw_json), each with `species`, the
+// species projects it was copied into, and `hidden`, true when the user
+// removed it from the selection.
 function list(user, rootDir) {
   const root = requireRoot(rootDir);
-  return db.listGbifSources(user.id, root);
+  const species = linkedSpecies(user, root);
+  return db.listGbifLibrary(user.id, root).map(row => ({
+    ...row, hidden: !!row.hidden, species: species.get(row.id) || [],
+  }));
+}
+
+// Library row id → names of the species of root that hold its copy. A link
+// counts only while its species exists and its copy is still in the species'
+// pics/ folder, so the images of a species deleted outside the app (or of a
+// new species that reuses its name) are free again.
+function linkedSpecies(user, root) {
+  const picsOf = new Map(); // species name → file names in its pics/, or null
+  const out = new Map();
+  for (const link of db.listGbifLinks(user.id, root)) {
+    if (!picsOf.has(link.species_name)) {
+      let names = null;
+      try { names = new Set(fs.readdirSync(path.join(root, link.species_name, "pics"))); } catch (_) { /* gone */ }
+      picsOf.set(link.species_name, names);
+    }
+    const names = picsOf.get(link.species_name);
+    if (!names || !names.has(link.file_name)) continue;
+    if (!out.has(link.gbif_source_id)) out.set(link.gbif_source_id, []);
+    out.get(link.gbif_source_id).push(link.species_name);
+  }
+  return out;
+}
+
+// At most this many library rows per request (a species project or a change
+// to the selection).
+const MAX_SOURCE_IDS = 5000;
+
+// A non-empty list of library row ids, without repeats.
+function sourceIdList(ids) {
+  if (!Array.isArray(ids) || !ids.length) throw new Error("No library images were selected.");
+  if (ids.length > MAX_SOURCE_IDS) throw new Error(`At most ${MAX_SOURCE_IDS} library images can be used at once.`);
+  if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) throw new Error("Invalid library image id.");
+  return [...new Set(ids)];
+}
+
+// Removes library rows from the selection (hidden = true) or puts them back.
+// Rows of another user or another folder are left alone.
+function setHidden(user, rootDir, sourceIds, hidden) {
+  const root = requireRoot(rootDir);
+  const ids = sourceIdList(sourceIds);
+  if (typeof hidden !== "boolean") throw new Error("Invalid hidden flag.");
+  const own = ids.filter(id => {
+    const row = db.getGbifSource(user.id, id);
+    return row && row.root_dir === root;
+  });
+  db.setGbifHidden(user.id, own, hidden);
+  return { ok: true, changed: own.length };
 }
 
 // --- bulk enumeration (download all images in a search) --------------------
@@ -382,6 +435,7 @@ function remove(user, id) {
 module.exports = {
   getOccurrence, saveImport, list, remove, parseOccurrenceId, enumerateSearch,
   bookmarkSearch, listBookmarks, removeBookmark,
+  setHidden,
   _buildSearchApiUrl: buildSearchApiUrl, // test seam
   _sniffImage: sniffImage,               // test seam
 };
