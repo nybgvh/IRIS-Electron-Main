@@ -170,3 +170,53 @@ test("a TIFF that cannot be converted is rejected with no file and no row", () =
   assert.equal(db.findGbifByGbifId(user.id, root, "103"), null);
   assert.deepEqual(calls, []);
 }));
+
+test("two imports of the same occurrence at once save one file and one row", () => withLibrary(async root => {
+  const rows = await Promise.all([gbif.saveImport(user, root, "107", PNG), gbif.saveImport(user, root, "107", PNG)]);
+  assert.equal(rows.filter(r => r.imported).length, 1);
+  assert.equal(rows.filter(r => r.duplicate).length, 1);
+  assert.equal(rows[0].id, rows[1].id);
+  assert.deepEqual(gbifFiles(root), ["GBIF_107.png"]);
+  assert.equal(gbif.list(user, root).length, 1);
+}));
+
+// Replaces fs[name] while fn runs.
+async function withFsStub(name, stub, fn) {
+  const real = fs[name];
+  fs[name] = function (...args) { return stub.call(this, real, ...args); };
+  try { await fn(); } finally { fs[name] = real; }
+}
+const diskFull = () => Object.assign(new Error("disk full"), { code: "ENOSPC" });
+
+test("a write that fails halfway leaves no file, no temporary file and no row", () => withLibrary(async root => {
+  await withFsStub("writeFileSync", function (real, target, data, ...rest) {
+    if (!String(target).endsWith(".part")) return real.call(this, target, data, ...rest);
+    real.call(this, target, data.subarray(0, 4), ...rest);
+    throw diskFull();
+  }, async () => {
+    await assert.rejects(gbif.saveImport(user, root, "108", PNG), /disk full/);
+  });
+  assert.deepEqual(gbifFiles(root), []);
+  assert.equal(db.findGbifByGbifId(user.id, root, "108"), null);
+}));
+
+test("a failed rename leaves no file, no temporary file and no row", () => withLibrary(async root => {
+  await withFsStub("renameSync", () => { throw diskFull(); }, async () => {
+    await assert.rejects(gbif.saveImport(user, root, "109", PNG), /disk full/);
+  });
+  assert.deepEqual(gbifFiles(root), []);
+  assert.equal(db.findGbifByGbifId(user.id, root, "109"), null);
+}));
+
+test("the file is complete under its final name before the row exists", () => withLibrary(async root => {
+  const finalPath = path.join(root, "_gbif", "GBIF_110.png");
+  const create = db.createGbifSource;
+  let seen = null;
+  db.createGbifSource = rec => {
+    seen = { files: gbifFiles(root), bytes: fs.readFileSync(finalPath), filePath: rec.file_path };
+    return create(rec);
+  };
+  try { await gbif.saveImport(user, root, "110", PNG); }
+  finally { db.createGbifSource = create; }
+  assert.deepEqual(seen, { files: ["GBIF_110.png"], bytes: PNG, filePath: finalPath });
+}));

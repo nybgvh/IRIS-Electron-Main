@@ -168,10 +168,16 @@ async function saveImport(user, rootDir, ref, imageData) {
 
   const { occ, meta } = await fetchMeta(id);
 
+  // Another import of this occurrence may have finished while this one waited.
+  // From here on nothing awaits, so no other import can interleave.
+  const again = db.findGbifByGbifId(user.id, root, id);
+  if (again) return { ...again, duplicate: true };
+
+  // The file is complete on disk before its row exists.
   const gbifDir = path.join(root, GBIF_DIRNAME);
   fs.mkdirSync(gbifDir, { recursive: true });
   const filePath = path.join(gbifDir, `GBIF_${id}${ext}`);
-  fs.writeFileSync(filePath, bytes);
+  writeFileAtomic(filePath, bytes);
 
   const row = db.createGbifSource({
     user_id: user.id,
@@ -194,6 +200,20 @@ async function saveImport(user, rootDir, ref, imageData) {
   });
 
   return { ...row, imported: true };
+}
+
+// Write to a temporary name in the same folder, then rename, so filePath never
+// holds a half-written file. On failure only the temporary file is removed.
+function writeFileAtomic(filePath, bytes) {
+  const tmp = path.join(path.dirname(filePath),
+    `.${path.basename(filePath)}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.part`);
+  try {
+    fs.writeFileSync(tmp, bytes, { flag: "wx" }); // "wx" fails instead of overwriting
+    fs.renameSync(tmp, filePath);
+  } catch (e) {
+    if (e.code !== "EEXIST") { try { fs.unlinkSync(tmp); } catch (_) { /* never created */ } }
+    throw e;
+  }
 }
 
 // Accept a data: URL, a bare base64 string, or a byte array from the renderer.
