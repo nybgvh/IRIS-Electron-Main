@@ -331,7 +331,7 @@ test("prepareImage encodes orientation 1 as before and resizes rotated photos by
   assert.equal(native.made.some((img) => img.from && img.from.resizedFrom), false);
 });
 
-test("imageForOcr caps a rotated photo at 16 MP before turning it, and sends PNG", () => {
+test("imageForOcr sends PNG only for an image it turns or scales, and caps a rotated photo before turning it", () => {
   // A sideways 3000 x 6000 photo (18 MP), orientation 6.
   const native = fakeNativeImage({ size: { width: 3000, height: 6000 } });
   const out = JSON.parse(loadWith(native).imageForOcr(withOrientation(6, false)));
@@ -343,9 +343,20 @@ test("imageForOcr caps a rotated photo at 16 MP before turning it, and sends PNG
   assert.equal(shrunk.from.resizedFrom.from, "buffer");
   assert.deepEqual(shrunk.getSize(), { width: 2896, height: 5792 });
 
-  // Orientation 1 under the cap: the decoded image itself.
+  // Orientation 1 under the cap: the bytes as they are, nothing re-encoded.
   const plain = fakeNativeImage({ size: { width: 2000, height: 1000 } });
-  const page = JSON.parse(loadWith(plain).imageForOcr(withOrientation(1, true)));
-  assert.equal(plain.made[page.image].from, "buffer");
+  const decode = plain.createFromBuffer;
+  plain.createFromBuffer = (b) => Object.assign(decode(b), { toPNG: () => assert.fail("re-encoded") });
+  const bytes = withOrientation(1, true);
+  assert.equal(loadWith(plain).imageForOcr(bytes), bytes);
   assert.equal(plain.made.length, 1);
+
+  // Orientation 1 above the cap: the decoded image is scaled and sent as PNG.
+  const large = fakeNativeImage({ size: { width: 6000, height: 3000 } });
+  const page = JSON.parse(loadWith(large).imageForOcr(withOrientation(1, true)));
+  assert.equal(page.png, true);
+  const scaledPage = large.made[page.image];
+  assert.equal(scaledPage.from.resizedFrom.from, "buffer");
+  assert.deepEqual(scaledPage.getSize(), { width: 5792, height: 2896 });
+  assert.equal(large.made.length, 2); // decoded, scaled: nothing turned
 });

@@ -1397,7 +1397,8 @@ async function runVoucherNative(rootDir, speciesName, { mode = "gemini" } = {}) 
       if (ocr) {
         try {
           const imgPath = path.join(picsDir, img);
-          // Upright, at most 16 MP, and without EXIF, so Tesseract cannot turn it again.
+          // Upright and at most 16 MP; an image that had to be turned or scaled
+          // is sent without EXIF, so Tesseract cannot turn it again.
           const { text } = await engine.recognize(ocrTesseract.imageForOcr(await fs.promises.readFile(imgPath)));
           if (!text) {
             fail++;

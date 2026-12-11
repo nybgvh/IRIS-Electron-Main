@@ -167,19 +167,24 @@ function createOcrEngine({ cacheDir } = {}) {
   };
 }
 
-// The bytes Tesseract reads for one image. PNG/JPEG that nativeImage decodes
-// are turned upright by their EXIF orientation (nativeImage ignores the tag),
-// capped at 16 MP and re-encoded as PNG: no EXIF reaches Tesseract, so it
-// cannot turn the image a second time, and the decoded pixels are kept
+// The bytes Tesseract reads for one image. A PNG/JPEG that nativeImage decodes
+// and that must be turned upright by its EXIF orientation (nativeImage ignores
+// the tag) or scaled to 16 MP is re-encoded as PNG: no EXIF reaches Tesseract,
+// so it cannot turn the image a second time, and the decoded pixels are kept
 // exactly. The cap applies before the turn, so a large photo is never copied
-// at full size. Anything else (no nativeImage, WebP) is passed as it is.
+// at full size. An upright image within the cap, and anything else (no
+// nativeImage, WebP), is passed as it is: toPNG is slow and runs on the main
+// thread.
 function imageForOcr(bytes) {
+  let scaled = false;
   const decoded = imageNormalize.uprightImage(bytes, (width, height) => {
     if (width * height <= imageNormalize.MAX_PIXELS) return null;
+    scaled = true;
     const scale = Math.sqrt(imageNormalize.MAX_PIXELS / (width * height));
     return { width: Math.floor(width * scale), height: Math.floor(height * scale) };
   });
-  return decoded ? decoded.image.toPNG() : bytes;
+  if (!decoded || (decoded.orientation === 1 && !scaled)) return bytes;
+  return decoded.image.toPNG();
 }
 
 module.exports = { createOcrEngine, imageForOcr, unpackedPath, workerPaths, ENGINE_NAME };
