@@ -168,7 +168,7 @@ test("createProject copies the images, links the rows, clears their hidden flags
   assert.deepEqual(plain(result), {
     ok: true, folderName: "Quercus_alba", displayName: "Quercus alba", rootDir: root, copied: 9,
     missing: [
-      { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
+      { sourceId: gif.id, reason: "GIF images cannot be transcribed.", unusable: true },
       { sourceId: bobs.id, reason: "This image is not in the library of this output folder." },
       { sourceId: elsewhere.id, reason: "This image is not in the library of this output folder." },
     ],
@@ -183,15 +183,16 @@ test("createProject copies the images, links the rows, clears their hidden flags
   assert.deepEqual(fs.readFileSync(path.join(dir, "pics", `GBIF_${png.gbif_id}.png`)), PNG);
   assert.deepEqual(Object.keys(db.getPicsMap(db.getSpeciesByName(alice.id, "Quercus_alba", root).id)).sort(),
     copies.map(f => f.replace(/\.\w+$/, "")));
-  // The library is unchanged; the copied rows left the selection, the others did not.
+  // The library is unchanged; the copied rows left the selection as used, the
+  // GIF as hidden, and the rows of another user or folder are untouched.
   assert.deepEqual(snapshot(path.join(root, "_gbif")), library);
   for (const r of gbif.list(alice, root)) {
     const copied = r.id !== gif.id;
     assert.deepEqual(r.species, copied ? ["Quercus_alba"] : [], `row ${r.id}`);
-    assert.equal(r.hidden, false);
+    assert.equal(r.hidden, !copied);
   }
-  assert.deepEqual(gbif.list(bob, root).map(r => r.species), [[]]);
-  assert.deepEqual(gbif.list(alice, otherRoot).map(r => r.species), [[]]);
+  assert.deepEqual(gbif.list(bob, root).map(r => [r.species, r.hidden]), [[[], false]]);
+  assert.deepEqual(gbif.list(alice, otherRoot).map(r => [r.species, r.hidden]), [[[], false]]);
 
   const sources = JSON.parse(fs.readFileSync(path.join(dir, "vv_run", "gbif_sources.json"), "utf8"));
   assert.deepEqual(Object.keys(sources).sort(), copies.map(f => f.replace(/\.\w+$/, "")));
@@ -218,6 +219,32 @@ test("createProject creates nothing when no image can be used", async () => {
   assert.match(plain(await main.createGbifProject(bob, root, "Quercus alba", [a.id])).error, /not in the library of this output folder/);
   assert.equal(fs.existsSync(path.join(root, "Quercus_alba")), false);
   assert.equal(db.getSpeciesByName(bob.id, "Quercus_alba", root), null);
+});
+
+test("createProject takes a GIF saved under a .jpg name out of the selection and keeps it in the library", async () => {
+  // Before the real extension was kept, a GIF download was saved as GBIF_<id>.jpg.
+  const root = makeRoot();
+  const old = libraryImage(alice, root, GIF, ".jpg"), jpg = libraryImage(alice, root);
+  const selection = () => gbif.list(alice, root).filter(r => r.usable && !r.hidden && !r.species.length).map(r => r.id);
+  assert.deepEqual(selection().sort(), [old.id, jpg.id].sort());
+
+  const result = plain(await main.createGbifProject(alice, root, "Quercus alba", [old.id, jpg.id]));
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.missing, [{ sourceId: old.id, reason: "GIF images cannot be transcribed.", unusable: true }]);
+  assert.deepEqual(selection(), []);
+  const row = gbif.list(alice, root).find(r => r.id === old.id);
+  assert.deepEqual([row.hidden, row.species, row.file_path, row.citation], [true, [], old.file_path, old.citation]);
+  assert.deepEqual(fs.readFileSync(old.file_path), GIF);
+
+  // When only such rows are selected, nothing is created and they still leave the selection.
+  const again = libraryImage(alice, root, GIF, ".jpg");
+  assert.deepEqual(selection(), [again.id]);
+  const failed = plain(await main.createGbifProject(alice, root, "Quercus rubra", [again.id]));
+  assert.match(failed.error, /^None of the selected images can be used, so nothing was created\. GIF images cannot be transcribed\./);
+  assert.equal(fs.existsSync(path.join(root, "Quercus_rubra")), false);
+  assert.deepEqual(selection(), []);
+  assert.deepEqual(fs.readFileSync(again.file_path), GIF);
+  assert.equal(db.getGbifSource(alice.id, again.id).citation, again.citation);
 });
 
 test("createProject checks the folder, the name and the ids before creating anything", async () => {

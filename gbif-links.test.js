@@ -406,11 +406,11 @@ test("copyIntoSpecies lists GIFs, missing, removed and unreadable files, and nev
   const result = await gbif.copyIntoSpecies(alice, root, [gif, gone, removed, html, tiny, taken, linked].map(r => r.id), pics);
   assert.deepEqual(result.copied, []);
   assert.deepEqual(result.missing, [
-    { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
+    { sourceId: gif.id, reason: "GIF images cannot be transcribed.", unusable: true },
     { sourceId: gone.id, reason: "An image file is missing from the library folder." },
     { sourceId: removed.id, reason: "A library image was removed from the library folder." },
-    { sourceId: html.id, reason: "A library file is not an image." },
-    { sourceId: tiny.id, reason: "A library file is not an image." },
+    { sourceId: html.id, reason: "A library file is not an image.", unusable: true },
+    { sourceId: tiny.id, reason: "A library file is not an image.", unusable: true },
     { sourceId: taken.id, reason: `A file named GBIF_${taken.gbif_id}.jpg is already in the project.` },
     { sourceId: linked.id, reason: "A library file is not a regular file." },
   ]);
@@ -465,7 +465,7 @@ test("checkCopyable splits the ids without writing anything, and checks the argu
   assert.deepEqual(plan, {
     root, copyable: [ok.id],
     missing: [
-      { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
+      { sourceId: gif.id, reason: "GIF images cannot be transcribed.", unusable: true },
       { sourceId: bobs.id, reason: "This image is not in the library of this output folder." },
     ],
   });

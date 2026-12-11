@@ -366,6 +366,8 @@ function hasLibraryFile(row) {
 
 // Library row `id` of root with its file and real format, or { reason } when
 // it cannot go into a species project. Reads only the first bytes of the file.
+// `unusable` marks a reason that comes from the file's bytes (GIF, not an
+// image), which no retry changes; such rows are always the caller's own.
 function inspectSource(user, root, id) {
   const row = db.getGbifSource(user.id, id);
   if (!row || row.root_dir !== root) return { reason: "This image is not in the library of this output folder." };
@@ -382,9 +384,15 @@ function inspectSource(user, root, id) {
     return { reason: e.code === "ENOENT" ? "An image file is missing from the library folder." : `An image file could not be read (${e.code || e.message}).` };
   }
   const type = sniffImage(head);
-  if (!type) return { reason: "A library file is not an image." };
-  if (type.ext === ".gif") return { reason: "GIF images cannot be transcribed." };
+  if (!type) return { reason: "A library file is not an image.", unusable: true };
+  if (type.ext === ".gif") return { reason: "GIF images cannot be transcribed.", unusable: true };
   return { row, src, type };
+}
+
+// An entry of `missing`: { sourceId, reason }, plus unusable: true when the
+// reason comes from the file's bytes.
+function missingEntry(id, { reason, unusable }) {
+  return { sourceId: id, reason, ...(unusable ? { unusable: true } : {}) };
 }
 
 // Which library rows of rootDir can go into a species project, and why the
@@ -393,8 +401,8 @@ function checkCopyable(user, rootDir, sourceIds) {
   const root = requireRoot(rootDir);
   const copyable = [], missing = [];
   for (const id of sourceIdList(sourceIds, Infinity)) {
-    const { reason } = inspectSource(user, root, id);
-    if (reason) missing.push({ sourceId: id, reason });
+    const s = inspectSource(user, root, id);
+    if (s.reason) missing.push(missingEntry(id, s));
     else copyable.push(id);
   }
   return { root, copyable, missing };
@@ -414,7 +422,7 @@ async function copyIntoSpecies(user, rootDir, sourceIds, picsDir) {
   const copied = [], missing = [];
   for (const id of sourceIdList(sourceIds, Infinity)) {
     const s = inspectSource(user, root, id);
-    if (s.reason) { missing.push({ sourceId: id, reason: s.reason }); continue; }
+    if (s.reason) { missing.push(missingEntry(id, s)); continue; }
     const isTiff = s.type.ext === ".tif";
     const fileName = `GBIF_${s.row.gbif_id}${isTiff ? ".jpg" : s.type.ext}`;
     const dest = path.join(picsDir, fileName);
