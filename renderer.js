@@ -1547,26 +1547,29 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
         voucherClose.disabled    = false;
         voucherCancelBtn.disabled= true;
         break;
-      case "done":
+      case "done": {
         voucherBar.style.width    = "100%";
         voucherClose.disabled     = false;
         voucherCancelBtn.disabled = true;
+        // An OCR run reads text pages, not specimens.
+        const failTitle = ocr ? "Reading failed" : "Transcription failed";
+        const none      = ocr ? "No text could be read" : "No specimens were transcribed";
 
         if (msg.cleanup && !opts.cleanupOnFail) {
           // Nothing transcribed, but the species existed before this run: keep it
           // and its images. The caller's reloadSpecies() refreshes and re-selects it.
-          voucherTitle.textContent  = "Transcription failed";
-          voucherStatus.textContent = "No specimens were transcribed. The images were kept — open the species to try again.";
+          voucherTitle.textContent  = failTitle;
+          voucherStatus.textContent = `${none}. The images were kept — open the species to try again.`;
           voucherThenSumBtn.classList.add("hidden");
         } else if (msg.cleanup) {
           // Nothing transcribed in a species just created — delete it from DB and disk
-          voucherTitle.textContent  = "Transcription failed";
-          voucherStatus.textContent = "No specimens were transcribed — removing species.";
+          voucherTitle.textContent  = failTitle;
+          voucherStatus.textContent = `${none} — removing species.`;
           voucherThenSumBtn.classList.add("hidden");
           window.api.deleteSpecies(rootDir, speciesName).catch(err => ({ error: err.message })).then(res => {
             if (!res || res.error) {
               // Not deleted: keep it listed and say why.
-              voucherStatus.textContent = "No specimens were transcribed, and the species could not be removed.";
+              voucherStatus.textContent = `${none}, and the species could not be removed.`;
               appendVoucherLog("error", `Could not remove the species: ${res ? res.error : "unknown error"}`);
               return;
             }
@@ -1587,6 +1590,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
           voucherThenSumBtn.classList.remove("hidden");
         }
         break;
+      }
       case "closed":
         stopVoucherSpinner();
         if (msg.code !== 0 && voucherClose.disabled) {
