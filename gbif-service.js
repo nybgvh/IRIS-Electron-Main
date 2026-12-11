@@ -571,6 +571,8 @@ function removeBookmark(user, id) {
 // exports: only its library file goes, and { ok, kept, species } is returned,
 // with fileKept set when its file stayed on disk: "shared" when another
 // library row names it, "outside" when it is not in the library folder.
+// Any row whose library file could not be deleted (locked, read-only) gets
+// fileKept "in-use", with `file` and the error `code`; no row names it then.
 function remove(user, id) {
   const row = db.getGbifSource(user.id, id);
   if (!row) throw new Error("GBIF reference not found.");
@@ -595,7 +597,15 @@ function remove(user, id) {
     });
   }
   // After the database change, so a failed one never costs the file.
-  if (file && !shared) { try { fs.unlinkSync(file); } catch (_) { /* already gone */ } }
+  let failed = null;
+  if (file && !shared) {
+    try { fs.unlinkSync(file); }
+    catch (e) { if (e.code !== "ENOENT") failed = e.code || "error"; } // ENOENT: already gone
+  }
+  if (failed) {
+    const extra = { fileKept: "in-use", file, code: failed };
+    return species.length ? { ok: true, kept: true, species, ...extra } : { ok: true, ...extra };
+  }
   return species.length
     ? { ok: true, kept: true, species, ...(fileKept ? { fileKept } : {}) }
     : { ok: true };

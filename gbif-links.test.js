@@ -654,6 +654,25 @@ test("remove() of a linked row whose file is outside the library folder says the
   assert.deepEqual(fs.readFileSync(theirs), JPEG);
 });
 
+test("remove() says when the library file could not be deleted", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const root = makeRoot();
+  const linked = libraryImage(alice, root), loose = libraryImage(alice, root);
+  speciesWith(alice, root, "Quercus_alba", [`GBIF_${linked.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, linked.id, "Quercus_alba", `GBIF_${linked.gbif_id}.jpg`);
+  const library = path.join(root, "_gbif");
+  fs.chmodSync(library, 0o555); // files in it cannot be deleted
+  let kept, removed;
+  try {
+    kept = gbif.remove(alice, linked.id);
+    removed = gbif.remove(alice, loose.id);
+  } finally { fs.chmodSync(library, 0o755); }
+  assert.deepEqual(kept, { ok: true, kept: true, species: ["Quercus_alba"], fileKept: "in-use", file: linked.file_path, code: "EACCES" });
+  assert.deepEqual(removed, { ok: true, fileKept: "in-use", file: loose.file_path, code: "EACCES" });
+  assert.deepEqual(fs.readFileSync(linked.file_path), JPEG);
+  assert.deepEqual(fs.readFileSync(loose.file_path), JPEG);
+  assert.equal(db.getGbifSource(alice.id, linked.id).citation, linked.citation);
+});
+
 test("remove() refuses another user's row and changes nothing", () => {
   const root = makeRoot();
   const a = libraryImage(alice, root);

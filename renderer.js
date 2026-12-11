@@ -2974,7 +2974,12 @@ const ReferencesPage = (function () {
         if (await load()) render();
         if (GbifPage.isMounted()) GbifPage.refresh();
         const why = res && (res.species || []).length ? `, because ${speciesUse(res.species)} this image` : "";
-        toast(res && res.kept
+        const locked = res && res.fileKept === "in-use"
+          ? `the image file could not be deleted (${res.code}). Close any program that uses it, then delete ${res.file} yourself.`
+          : "";
+        toast(locked
+          ? (res.kept ? `Removed from your library, but ${locked} The citation stays in References${why}.` : `Reference removed, but ${locked}`)
+          : res && res.kept
           ? (res.fileKept === "shared"
             ? `Removed from your library. The image file stays in the library folder because another library entry uses it, and the citation stays in References${why}.`
             : res.fileKept
