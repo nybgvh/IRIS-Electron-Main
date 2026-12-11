@@ -135,7 +135,7 @@ What happens depends on how the run started:
 
 ## Importing from GBIF
 
-The **GBIF** tab shows gbif.org inside IRIS. Use the back, forward, reload and home buttons, or the address bar: type a GBIF occurrence number to open it, a web address to load it, or any other text to search GBIF. The home button opens a gallery of preserved specimens that have images.
+The **GBIF** tab shows gbif.org inside IRIS. Use the back, forward, reload and home buttons, or the address bar: type a GBIF occurrence number to open it, a full web address that starts with `https://` (paste it from your browser) to load it, or any other text to search GBIF. The home button opens a gallery of preserved specimens that have images.
 
 Set an output folder first. The GBIF library belongs to the output folder and to your account.
 
