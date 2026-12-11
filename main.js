@@ -1297,6 +1297,68 @@ handleApp("gbif:remove", async (_e, id) => {
   catch (err) { return { error: err.message }; }
 });
 
+// Removes library rows from the GBIF selection (hidden = true) or puts them back.
+handleApp("gbif:setHidden", async (_e, rootDir, sourceIds, hidden) => {
+  try { return gbifService.setHidden(requireUser(), rootDir, sourceIds, hidden); }
+  catch (err) { return { error: err.message }; }
+});
+
+// Creates species `name` in rootDir, the output folder the GBIF Library
+// belongs to (the renderer's state.rootDir), from library rows `sourceIds`.
+// Their images are copied (never linked or moved) into its pics/, the rows are
+// linked to it, which takes them out of the selection, and
+// vv_run/gbif_sources.json records where each image came from. Nothing is
+// created when none of the rows can be copied, and createSpeciesFolder()
+// removes the new species again if copying fails. Returns
+// { ok, folderName, displayName, rootDir, copied, missing, warnings }, where
+// `copied` is a count and `missing` lists { sourceId, reason } for the rows
+// that were left out.
+async function createGbifProject(user, rootDir, name, sourceIds) {
+  if (typeof rootDir !== "string" || !path.isAbsolute(rootDir)) {
+    return { error: "No output folder is open. Please set an output folder in Settings first." };
+  }
+  const named = speciesFolderName(name);
+  if (named.error) return named;
+  const reasons = missing => [...new Set(missing.map(m => m.reason))].slice(0, 3).join(" ");
+
+  const plan = gbifService.checkCopyable(user, rootDir, sourceIds);
+  if (!plan.copyable.length) {
+    return { error: `None of the selected images can be used, so nothing was created. ${reasons(plan.missing)}`, missing: plan.missing };
+  }
+
+  let copy = null;
+  const created = await createSpeciesFolder(user, plan.root, name, async picsDir => {
+    copy = await gbifService.copyIntoSpecies(user, plan.root, plan.copyable, picsDir);
+    if (!copy.copied.length) {
+      throw new Error(`None of the selected images could be copied, so nothing was created. ${reasons(copy.missing)}`);
+    }
+  });
+  if (created.error) return created;
+
+  const warnings = [];
+  try {
+    db.transaction(() => {
+      for (const c of copy.copied) db.linkGbifToSpecies(user.id, plan.root, c.sourceId, created.folderName, c.fileName);
+      db.setGbifHidden(user.id, copy.copied.map(c => c.sourceId), false);
+    });
+  } catch (err) {
+    warnings.push(`The images were copied, but they could not be marked as used, so they still show in the selection (${err.message}).`);
+  }
+  try { gbifService.writeSpeciesSources(user, created.speciesDir, copy.copied); }
+  catch (err) {
+    warnings.push(`The list of image sources (vv_run/gbif_sources.json) could not be written (${err.message}).`);
+  }
+  return {
+    ok: true, folderName: created.folderName, displayName: name.trim(), rootDir: created.rootDir,
+    copied: copy.copied.length, missing: [...plan.missing, ...copy.missing], warnings,
+  };
+}
+
+handleApp("gbif:createProject", async (_e, rootDir, name, sourceIds) => {
+  try { return await createGbifProject(requireUser(), rootDir, name, sourceIds); }
+  catch (err) { return { error: err.message }; }
+});
+
 handleApp("gbif:enumerateSearch", async (_e, rootDir, searchUrl, opts) => {
   try { return await gbifService.enumerateSearch(requireUser(), rootDir, searchUrl, opts || {}); }
   catch (err) { return { error: err.message }; }

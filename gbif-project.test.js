@@ -121,3 +121,199 @@ test("forgetting a species leaves another user's links alone", () => {
   assert.deepEqual(speciesOf(alice, root), { [a.id]: [] });
   assert.deepEqual(speciesOf(bob, root), { [c.id]: ["Quercus_alba"] });
 });
+
+// ── gbif:createProject ────────────────────────────────────────────────────────
+
+// Every file and folder under root, with the bytes of each file.
+function snapshot(root) {
+  const out = {};
+  for (const f of listTree(root)) {
+    const p = path.join(root, f);
+    out[f] = fs.statSync(p).isFile() ? fs.readFileSync(p).toString("base64") : "dir";
+  }
+  return out;
+}
+
+// Counts the saves of the database file while fn runs.
+async function countSaves(fn) {
+  const file = path.join(userData, "redlist.db");
+  const writeFileSync = fs.writeFileSync;
+  let saves = 0;
+  fs.writeFileSync = function (target, ...rest) {
+    if (target === file) saves++;
+    return writeFileSync.call(this, target, ...rest);
+  };
+  try { return { result: await fn(), saves }; } finally { fs.writeFileSync = writeFileSync; }
+}
+
+// Replaces obj[name] while fn runs.
+async function withStub(obj, name, stub, fn) {
+  const real = obj[name];
+  obj[name] = stub(real);
+  try { return await fn(); } finally { obj[name] = real; }
+}
+
+test("createProject copies the images, links the rows, clears their hidden flags and records the sources", async () => {
+  const root = makeRoot(), otherRoot = makeRoot();
+  const rows = Array.from({ length: 8 }, () => libraryImage(alice, root));
+  const png = libraryImage(alice, root, PNG, ".png");
+  const gif = libraryImage(alice, root, GIF, ".gif");
+  const bobs = libraryImage(bob, root);
+  const elsewhere = libraryImage(alice, otherRoot);
+  gbif.setHidden(alice, root, [rows[0].id], true);
+  const library = snapshot(path.join(root, "_gbif"));
+
+  const ids = [...rows.map(r => r.id), png.id, gif.id, bobs.id, elsewhere.id];
+  const { result, saves } = await countSaves(() => main.createGbifProject(alice, root, "  Quercus alba ", ids));
+  assert.deepEqual(plain(result), {
+    ok: true, folderName: "Quercus_alba", displayName: "Quercus alba", rootDir: root, copied: 9,
+    missing: [
+      { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
+      { sourceId: bobs.id, reason: "This image is not in the library of this output folder." },
+      { sourceId: elsewhere.id, reason: "This image is not in the library of this output folder." },
+    ],
+    warnings: [],
+  });
+  // The species row, its pics rows and the links: three saves in all, not one per image.
+  assert.equal(saves, 3);
+
+  const dir = path.join(root, "Quercus_alba");
+  const copies = [...rows.map(r => `GBIF_${r.gbif_id}.jpg`), `GBIF_${png.gbif_id}.png`].sort();
+  assert.deepEqual(fs.readdirSync(path.join(dir, "pics")).sort(), copies);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "pics", `GBIF_${png.gbif_id}.png`)), PNG);
+  assert.deepEqual(Object.keys(db.getPicsMap(db.getSpeciesByName(alice.id, "Quercus_alba", root).id)).sort(),
+    copies.map(f => f.replace(/\.\w+$/, "")));
+  // The library is unchanged; the copied rows left the selection, the others did not.
+  assert.deepEqual(snapshot(path.join(root, "_gbif")), library);
+  for (const r of gbif.list(alice, root)) {
+    const copied = r.id !== gif.id;
+    assert.deepEqual(r.species, copied ? ["Quercus_alba"] : [], `row ${r.id}`);
+    assert.equal(r.hidden, false);
+  }
+  assert.deepEqual(gbif.list(bob, root).map(r => r.species), [[]]);
+  assert.deepEqual(gbif.list(alice, otherRoot).map(r => r.species), [[]]);
+
+  const sources = JSON.parse(fs.readFileSync(path.join(dir, "vv_run", "gbif_sources.json"), "utf8"));
+  assert.deepEqual(Object.keys(sources).sort(), copies.map(f => f.replace(/\.\w+$/, "")));
+  assert.deepEqual(sources[`GBIF_${png.gbif_id}`], {
+    gbif_id: png.gbif_id, occurrence_url: png.occurrence_url, image_url: png.image_url,
+    scientific_name: "Quercus alba L.", catalog_number: png.catalog_number, country: "United States",
+    citation: png.citation,
+  });
+});
+
+test("createProject creates nothing when no image can be used", async () => {
+  const root = makeRoot();
+  const gif = libraryImage(alice, root, GIF, ".gif");
+  const gone = libraryImage(alice, root, null);
+  const bobs = libraryImage(bob, root);
+  const before = snapshot(root);
+  const result = plain(await main.createGbifProject(alice, root, "Quercus alba", [gif.id, gone.id, bobs.id]));
+  assert.match(result.error, /^None of the selected images can be used, so nothing was created\. GIF images cannot be transcribed\. Its image file is missing/);
+  assert.deepEqual(result.missing.map(m => m.sourceId), [gif.id, gone.id, bobs.id]);
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(db.getSpeciesByName(alice.id, "Quercus_alba", root), null);
+  // Another user cannot use Alice's rows either.
+  const a = libraryImage(alice, root);
+  assert.match(plain(await main.createGbifProject(bob, root, "Quercus alba", [a.id])).error, /not in the library of this output folder/);
+  assert.equal(fs.existsSync(path.join(root, "Quercus_alba")), false);
+  assert.equal(db.getSpeciesByName(bob.id, "Quercus_alba", root), null);
+});
+
+test("createProject checks the folder, the name and the ids before creating anything", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  fs.mkdirSync(path.join(root, "Quercus_rubra", "pics"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Quercus_rubra", "pics", "own.jpg"), "the user's image");
+  db.upsertSpecies({ userId: alice.id, name: "Quercus_rubra", displayName: "Quercus rubra", rootDir: root, specimenCount: 1, hasSummary: false });
+  const before = snapshot(root);
+
+  for (const bad of ["", "relative/IRIS", null, 42]) {
+    assert.match(plain(await main.createGbifProject(alice, bad, "Quercus alba", [a.id])).error, /No output folder is open/);
+  }
+  assert.match(plain(await main.createGbifProject(alice, root, " ", [a.id])).error, /Please enter a species name/);
+  // The name is checked before the ids and files.
+  assert.match(plain(await main.createGbifProject(alice, root, " ", [])).error, /Please enter a species name/);
+  assert.match(plain(await main.createGbifProject(alice, root, "../x", [a.id])).error, /cannot contain/);
+  assert.match(plain(await main.createGbifProject(alice, root, "_gbif", [a.id])).error, /cannot start with/);
+  assert.match(plain(await main.createGbifProject(alice, root, "quercus RUBRA", [a.id])).error, /already exists/);
+  for (const ids of [[], "1", [String(a.id)], [1.5], Array(5001).fill(a.id)]) {
+    await assert.rejects(main.createGbifProject(alice, root, "Quercus alba", ids),
+      /No library images were selected|Invalid library image id|At most 5000/);
+  }
+  assert.deepEqual(snapshot(root), before);
+  assert.deepEqual(gbif.list(alice, root).map(r => r.species), [[]]);
+});
+
+test("createProject removes the new species again when no file could be copied", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const before = snapshot(root);
+  const result = await withStub(gbif, "copyIntoSpecies", () => async (_u, _r, ids) =>
+    ({ copied: [], missing: ids.map(sourceId => ({ sourceId, reason: "Its image file is missing from the library folder." })) }),
+    () => main.createGbifProject(alice, root, "Quercus alba", [a.id]));
+  assert.equal(plain(result).error, "None of the selected images could be copied, so nothing was created. Its image file is missing from the library folder.");
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(db.getSpeciesByName(alice.id, "Quercus_alba", root), null);
+  assert.deepEqual(gbif.list(alice, root).map(r => r.species), [[]]);
+  // The name is free again.
+  assert.equal(plain(await main.createGbifProject(alice, root, "Quercus alba", [a.id])).ok, true);
+});
+
+test("createProject removes the new species again when a copy fails halfway", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root), b = libraryImage(alice, root, PNG, ".png");
+  const before = snapshot(root);
+  const result = await withStub(fs, "copyFileSync", real => function (src, dest, mode) {
+    if (src === b.file_path) { fs.writeFileSync(dest, "half"); throw Object.assign(new Error("ENOSPC: disk full"), { code: "ENOSPC" }); }
+    return real.call(this, src, dest, mode);
+  }, () => main.createGbifProject(alice, root, "Quercus alba", [a.id, b.id]));
+  assert.match(plain(result).error, /disk full/);
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(db.getSpeciesByName(alice.id, "Quercus_alba", root), null);
+});
+
+test("createProject links all copied rows or none, and keeps the project either way", async () => {
+  const root = makeRoot();
+  const rows = [libraryImage(alice, root), libraryImage(alice, root), libraryImage(alice, root)];
+  gbif.setHidden(alice, root, [rows[2].id], true);
+  let calls = 0;
+  const result = plain(await withStub(db, "linkGbifToSpecies", real => (...args) => {
+    if (++calls === 2) throw new Error("database is locked");
+    return real(...args);
+  }, () => main.createGbifProject(alice, root, "Quercus alba", rows.map(r => r.id))));
+  assert.equal(result.ok, true);
+  assert.equal(result.copied, 3);
+  assert.deepEqual(result.warnings, ["The images were copied, but they could not be marked as used, so they still show in the selection (database is locked)."]);
+  // The transaction was rolled back as a whole: no link, the hidden flag unchanged.
+  assert.deepEqual(gbif.list(alice, root).map(r => [r.species, r.hidden]).sort(),
+    [[[], false], [[], false], [[], true]]);
+  assert.equal(fs.readdirSync(path.join(root, "Quercus_alba", "pics")).length, 3);
+  assert.ok(db.getSpeciesByName(alice.id, "Quercus_alba", root));
+});
+
+test("a sources file that cannot be written is a warning, not a failure", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const result = plain(await withStub(gbif, "writeSpeciesSources", () => () => { throw new Error("EACCES: permission denied"); },
+    () => main.createGbifProject(alice, root, "Quercus alba", [a.id])));
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.warnings, ["The list of image sources (vv_run/gbif_sources.json) could not be written (EACCES: permission denied)."]);
+  assert.deepEqual(gbif.list(alice, root).map(r => r.species), [["Quercus_alba"]]);
+  assert.deepEqual(fs.readdirSync(path.join(root, "Quercus_alba", "pics")), [`GBIF_${a.gbif_id}.jpg`]);
+});
+
+test("an image can be in two projects, and deleting one returns it only to that one's set", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  assert.equal(plain(await main.createGbifProject(alice, root, "Quercus alba", [a.id])).ok, true);
+  assert.equal(plain(await main.createGbifProject(alice, root, "Quercus rubra", [a.id])).ok, true);
+  assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_alba", "Quercus_rubra"]);
+  fs.rmSync(path.join(root, "Quercus_alba"), { recursive: true });
+  main.forgetSpecies(alice, root, "Quercus_alba");
+  assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_rubra"]);
+  fs.rmSync(path.join(root, "Quercus_rubra"), { recursive: true });
+  main.forgetSpecies(alice, root, "Quercus_rubra");
+  assert.deepEqual(gbif.list(alice, root)[0].species, []);
+  assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
+});

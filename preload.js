@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld("api", {
     saveImport:      (root, ref, d)   => gbifInvoke("gbif:saveImport", root, ref, d),
     list:            (root)           => gbifInvoke("gbif:list", root),
     remove:          (id)             => gbifInvoke("gbif:remove", id),
+    setHidden:       (root, ids, h)   => gbifInvoke("gbif:setHidden", root, ids, h),
+    createProject:   (root, name, ids) => gbifInvoke("gbif:createProject", root, name, ids),
     enumerateSearch: (root, url, o)   => gbifInvoke("gbif:enumerateSearch", root, url, o),
     bookmark:        (root, url, lbl) => gbifInvoke("gbif:bookmark", root, url, lbl),
     bookmarks:       (root)           => gbifInvoke("gbif:bookmarks", root),
