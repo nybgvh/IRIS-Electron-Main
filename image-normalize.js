@@ -211,15 +211,26 @@ function rotateBgra(bgra, width, height, orientation) {
 
 // Decode PNG/JPEG bytes with nativeImage, turned upright by the JPEG's EXIF
 // orientation. Returns { image, orientation, rotated }, where rotated is false
-// when `image` is exactly what nativeImage decoded from the bytes (orientation
-// 1, or the turn failed), or null when nativeImage is unavailable or cannot
-// decode the bytes (TIFF, WebP and other formats: it reads PNG/JPEG only).
-function uprightImage(bytes) {
+// when `image` keeps the stored orientation (orientation 1, or the turn
+// failed), or null when nativeImage is unavailable or cannot decode the bytes
+// (TIFF, WebP and other formats: it reads PNG/JPEG only).
+// `fit(width, height)`, if given, gets the upright size and returns the
+// upright size to scale to, { width, height }, or null to keep it. The image
+// is scaled before it is turned, so a large photo is never copied at full size.
+function uprightImage(bytes, fit) {
   if (!nativeImage || typeof nativeImage.createFromBuffer !== "function") return null;
   let image;
   try { image = nativeImage.createFromBuffer(bytes); } catch (_) { return null; }
   if (!image || image.isEmpty()) return null;
   const orientation = readExifOrientation(bytes);
+  if (fit) {
+    const swap = orientation >= 5; // 5-8 swap the sides
+    const stored = image.getSize();
+    const target = fit(swap ? stored.height : stored.width, swap ? stored.width : stored.height);
+    if (target) {
+      image = image.resize({ width: swap ? target.height : target.width, height: swap ? target.width : target.height, quality: "best" });
+    }
+  }
   if (orientation === 1) return { image, orientation, rotated: false };
   try {
     const { width, height } = image.getSize();

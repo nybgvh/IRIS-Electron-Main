@@ -165,17 +165,15 @@ function createOcrEngine({ cacheDir } = {}) {
 // are turned upright by their EXIF orientation (nativeImage ignores the tag),
 // capped at 16 MP and re-encoded as PNG: no EXIF reaches Tesseract, so it
 // cannot turn the image a second time, and the decoded pixels are kept
-// exactly. Anything else (no nativeImage, WebP) is passed as it is.
+// exactly. The cap applies before the turn, so a large photo is never copied
+// at full size. Anything else (no nativeImage, WebP) is passed as it is.
 function imageForOcr(bytes) {
-  const decoded = imageNormalize.uprightImage(bytes);
-  if (!decoded) return bytes;
-  let img = decoded.image;
-  const { width, height } = img.getSize();
-  if (width * height > imageNormalize.MAX_PIXELS) {
+  const decoded = imageNormalize.uprightImage(bytes, (width, height) => {
+    if (width * height <= imageNormalize.MAX_PIXELS) return null;
     const scale = Math.sqrt(imageNormalize.MAX_PIXELS / (width * height));
-    img = img.resize({ width: Math.floor(width * scale), height: Math.floor(height * scale), quality: "best" });
-  }
-  return img.toPNG();
+    return { width: Math.floor(width * scale), height: Math.floor(height * scale) };
+  });
+  return decoded ? decoded.image.toPNG() : bytes;
 }
 
 module.exports = { createOcrEngine, imageForOcr, unpackedPath, workerPaths, ENGINE_NAME };

@@ -219,9 +219,10 @@ function fakeNativeImage({ size = { width: 2, height: 3 }, decode = "ok", rebuil
       from, data, width, height,
       isEmpty: () => width * height === 0,
       getSize: () => ({ width, height }),
-      toBitmap: () => Buffer.from(data),
+      toBitmap: () => (data ? Buffer.from(data) : Buffer.alloc(width * height * 4)),
       resize: ({ width: w, height: h, quality }) => image(null, w, h, { resizedFrom: img, quality }),
       toJPEG: quality => Buffer.from(JSON.stringify({ image: made.indexOf(img), quality })),
+      toPNG: () => Buffer.from(JSON.stringify({ image: made.indexOf(img), png: true })),
     };
     made.push(img);
     return img;
@@ -231,7 +232,7 @@ function fakeNativeImage({ size = { width: 2, height: 3 }, decode = "ok", rebuil
     createFromBuffer: () => {
       if (decode === "throw") throw new Error("bad image");
       if (decode === "empty") return image(Buffer.alloc(0), 0, 0, "buffer");
-      const data = size.width === 2 && size.height === 3 ? bitmap(STORED) : Buffer.alloc(size.width * size.height * 4);
+      const data = size.width === 2 && size.height === 3 ? bitmap(STORED) : null; // null: zeros, made on toBitmap()
       return image(data, size.width, size.height, "buffer");
     },
     createFromBitmap: (data, { width, height }) => {
@@ -253,7 +254,8 @@ function loadWith(nativeImage) {
   };
   const normalize = load("image-normalize.js", {});
   const image = load("vouchervision-emulator/image.js", { "../image-normalize": normalize });
-  return { ...normalize, prepareImage: image.prepareImage };
+  const ocr = load("ocr-tesseract.js", { "./image-normalize": normalize });
+  return { ...normalize, prepareImage: image.prepareImage, imageForOcr: ocr.imageForOcr };
 }
 
 test("uprightImage turns a rotated JPEG upright and leaves orientation 1 as decoded", () => {
@@ -295,15 +297,55 @@ test("prepareImage encodes orientation 1 as before and resizes rotated photos by
   assert.deepEqual(JSON.parse(out.data), { image: 0, quality: 95 });
   assert.deepEqual([out.mimeType, out.width, out.height, out.resized], ["image/jpeg", 2, 3, false]);
 
-  // Orientation 6 on a sideways 2000 x 4000 photo: turned to 4000 x 2000, then
-  // scaled under 5.2 MP from that size.
+  // Orientation 1 on a 4000 x 2000 photo: the decoded image itself is scaled, as before.
+  native = fakeNativeImage({ size: { width: 4000, height: 2000 } });
+  out = loadWith(native).prepareImage(withOrientation(1, true), "image/jpeg");
+  assert.deepEqual([out.width, out.height, out.resized], [3224, 1612, true]);
+  let sent = native.made[JSON.parse(out.data).image];
+  assert.equal(sent.from.resizedFrom.from, "buffer");
+  assert.deepEqual(sent.from.quality, "best");
+  assert.equal(native.made.length, 2); // decoded, scaled: nothing turned
+
+  // Orientation 6 on a sideways 2000 x 4000 photo: the size is worked out on the
+  // upright 4000 x 2000 (under 5.2 MP), the stored decode is scaled with its
+  // sides swapped, and only then turned.
   native = fakeNativeImage({ size: { width: 2000, height: 4000 } });
   out = loadWith(native).prepareImage(withOrientation(6, false), "image/jpeg");
   assert.equal(out.resized, true);
   assert.ok(out.width > out.height, `${out.width} x ${out.height}`);
   assert.ok(out.width * out.height <= 5200000);
   assert.deepEqual([out.width, out.height], [3224, 1612]);
-  const sent = native.made[JSON.parse(out.data).image];
-  assert.equal(sent.from.resizedFrom.from, "bitmap");
+  sent = native.made[JSON.parse(out.data).image];
+  assert.equal(sent.from, "bitmap");
+  assert.deepEqual(sent.getSize(), { width: 3224, height: 1612 });
+  const shrunk = native.made.find((img) => img.from && img.from.resizedFrom);
+  assert.equal(shrunk.from.resizedFrom.from, "buffer");
+  assert.deepEqual(shrunk.from.resizedFrom.getSize(), { width: 2000, height: 4000 });
+  assert.deepEqual(shrunk.getSize(), { width: 1612, height: 3224 });
   assert.equal(JSON.parse(out.data).quality, 95);
+
+  // Small enough: no resize, in either orientation.
+  native = fakeNativeImage({ size: { width: 1000, height: 2000 } });
+  out = loadWith(native).prepareImage(withOrientation(6, false), "image/jpeg");
+  assert.deepEqual([out.width, out.height, out.resized], [2000, 1000, false]);
+  assert.equal(native.made.some((img) => img.from && img.from.resizedFrom), false);
+});
+
+test("imageForOcr caps a rotated photo at 16 MP before turning it, and sends PNG", () => {
+  // A sideways 3000 x 6000 photo (18 MP), orientation 6.
+  const native = fakeNativeImage({ size: { width: 3000, height: 6000 } });
+  const out = JSON.parse(loadWith(native).imageForOcr(withOrientation(6, false)));
+  assert.equal(out.png, true);
+  const sent = native.made[out.image];
+  assert.equal(sent.from, "bitmap");
+  assert.deepEqual(sent.getSize(), { width: 5792, height: 2896 });
+  const shrunk = native.made.find((img) => img.from && img.from.resizedFrom);
+  assert.equal(shrunk.from.resizedFrom.from, "buffer");
+  assert.deepEqual(shrunk.getSize(), { width: 2896, height: 5792 });
+
+  // Orientation 1 under the cap: the decoded image itself.
+  const plain = fakeNativeImage({ size: { width: 2000, height: 1000 } });
+  const page = JSON.parse(loadWith(plain).imageForOcr(withOrientation(1, true)));
+  assert.equal(plain.made[page.image].from, "buffer");
+  assert.equal(plain.made.length, 1);
 });

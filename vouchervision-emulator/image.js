@@ -19,22 +19,23 @@ const JPEG_QUALITY = 95;
 // Returns { data: Buffer, mimeType, width, height, resized }.
 function prepareImage(bytes, mimeType) {
   const fallback = { data: bytes, mimeType: mimeType || "image/jpeg", width: 0, height: 0, resized: false };
+  let resized = false;
+  // The size is worked out on the upright image; uprightImage scales before it turns.
+  const decoded = uprightImage(bytes, (width, height) => {
+    if (width * height <= MAX_PIXELS) return null;
+    // resize_image_to_max_pixels: scale by sqrt(max/current), then shrink until under the cap
+    const scale = Math.sqrt(MAX_PIXELS / (width * height));
+    let w = Math.floor(width * scale), h = Math.floor(height * scale);
+    while (w * h > MAX_PIXELS) { w -= 1; h = Math.floor(height * (w / width)); }
+    resized = true;
+    return { width: w, height: h };
+  });
   // null without Electron's nativeImage, or for TIFF/WebP — nativeImage decodes PNG/JPEG only
-  const decoded = uprightImage(bytes);
   if (!decoded) return fallback;
 
-  let img = decoded.image;
+  const img = decoded.image;
   const { width, height } = img.getSize();
-  let w = width, h = height, resized = false;
-  if (w * h > MAX_PIXELS) {
-    // resize_image_to_max_pixels: scale by sqrt(max/current), then shrink until under the cap
-    const scale = Math.sqrt(MAX_PIXELS / (w * h));
-    w = Math.floor(width * scale); h = Math.floor(height * scale);
-    while (w * h > MAX_PIXELS) { w -= 1; h = Math.floor(height * (w / width)); }
-    img = img.resize({ width: w, height: h, quality: "best" });
-    resized = true;
-  }
-  return { data: img.toJPEG(JPEG_QUALITY), mimeType: "image/jpeg", width: w, height: h, resized };
+  return { data: img.toJPEG(JPEG_QUALITY), mimeType: "image/jpeg", width, height, resized };
 }
 
 module.exports = { prepareImage, MAX_PIXELS, JPEG_QUALITY };
