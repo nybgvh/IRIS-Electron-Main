@@ -2478,9 +2478,9 @@ const GbifPage = (function () {
     cancelBtn.addEventListener("click", () => { if (!running) close(); });
     const bd = q("[data-backdrop]");
     // The second click of a double click on "Create species project…" lands
-    // on the backdrop, so clicks right after opening do not close the dialog.
-    const openedAt = performance.now();
-    bd.addEventListener("click", (e) => { if (e.target === bd && !running && performance.now() - openedAt > 400) close(); });
+    // on the backdrop, so backdrop clicks that are part of a multi-click do not
+    // close the dialog (e.detail follows the user's OS double-click setting).
+    bd.addEventListener("click", (e) => { if (e.target === bd && !running && e.detail < 2) close(); });
     document.addEventListener("keydown", onKey);
     updateActionButtons();
     setTimeout(() => { input.focus(); input.select(); }, 50);
