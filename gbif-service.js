@@ -25,6 +25,7 @@
 const fs   = require("fs");
 const path = require("path");
 const db   = require("./database");
+const imageNormalize = require("./image-normalize");
 
 const GBIF_API = "https://api.gbif.org/v1";
 const OCC_BASE = "https://gbif.org/occurrence";
@@ -153,12 +154,24 @@ async function saveImport(user, rootDir, ref, imageData) {
     throw new Error(`The download for GBIF ${id} was not a valid image — the host likely blocked it.`);
   }
 
+  // Chromium cannot display TIFF, so the library keeps a JPEG of it instead,
+  // made the same way as the JPEG copies in pics/.
+  let bytes = buffer, ext = type.ext;
+  if (ext === ".tif") {
+    try {
+      bytes = imageNormalize.encodeJpeg(await imageNormalize.decodeToBgra(buffer, ".tif"));
+      ext = ".jpg";
+    } catch (e) {
+      throw new Error(`The TIFF image for GBIF ${id} could not be converted to JPEG (${e.message}). Nothing was saved.`);
+    }
+  }
+
   const { occ, meta } = await fetchMeta(id);
 
   const gbifDir = path.join(root, GBIF_DIRNAME);
   fs.mkdirSync(gbifDir, { recursive: true });
-  const filePath = path.join(gbifDir, `GBIF_${id}${type.ext}`);
-  fs.writeFileSync(filePath, buffer);
+  const filePath = path.join(gbifDir, `GBIF_${id}${ext}`);
+  fs.writeFileSync(filePath, bytes);
 
   const row = db.createGbifSource({
     user_id: user.id,

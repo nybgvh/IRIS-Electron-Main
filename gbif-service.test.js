@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const db = require("./database");
+const imageNormalize = require("./image-normalize");
 const gbif = require("./gbif-service");
 const { _sniffImage: sniffImage } = gbif;
 
@@ -126,4 +127,46 @@ test("an old row named .jpg still counts as imported and keeps its file", () => 
   assert.equal(gbif.list(user, root).find(r => r.id === old.id).file_path, oldPath);
   gbif.remove(user, old.id);
   assert.deepEqual(gbifFiles(root), []);
+}));
+
+// A real 3 x 2 TIFF; UTIF writes big-endian files.
+function tinyTiff() {
+  const UTIF = require("utif2");
+  const rgba = new Uint8Array(3 * 2 * 4).fill(200);
+  return Buffer.from(UTIF.encodeImage(rgba, 3, 2));
+}
+
+// encodeJpeg needs Electron's nativeImage, so tests swap in a stand-in.
+async function withEncoder(encode, fn) {
+  const real = imageNormalize.encodeJpeg;
+  imageNormalize.encodeJpeg = encode;
+  try { await fn(); } finally { imageNormalize.encodeJpeg = real; }
+}
+
+test("saveImport converts TIFF to JPEG and saves it as .jpg", () => withLibrary(async root => {
+  const tiff = tinyTiff();
+  assert.deepEqual(sniffImage(tiff), { ext: ".tif", mime: "image/tiff" });
+  let decoded = null;
+  await withEncoder(d => { decoded = d; return JPEG; }, async () => {
+    const row = await gbif.saveImport(user, root, "102", tiff);
+    assert.equal(row.file_path, path.join(root, "_gbif", "GBIF_102.jpg"));
+    assert.deepEqual(fs.readFileSync(row.file_path), JPEG);
+  });
+  assert.equal(decoded.width, 3);
+  assert.equal(decoded.height, 2);
+  assert.equal(decoded.bgra.length, 3 * 2 * 4);
+  assert.deepEqual(gbifFiles(root), ["GBIF_102.jpg"]);
+}));
+
+test("a TIFF that cannot be converted is rejected with no file and no row", () => withLibrary(async (root, calls) => {
+  await withEncoder(() => { throw new Error("encoder broke"); }, async () => {
+    await assert.rejects(gbif.saveImport(user, root, "103", tinyTiff()),
+      /The TIFF image for GBIF 103 could not be converted to JPEG \(encoder broke\)\. Nothing was saved\./);
+  });
+  // A TIFF whose data cannot be decoded is rejected the same way.
+  await assert.rejects(gbif.saveImport(user, root, "103", TIFF_LE),
+    /The TIFF image for GBIF 103 could not be converted to JPEG/);
+  assert.deepEqual(gbifFiles(root), []);
+  assert.equal(db.findGbifByGbifId(user.id, root, "103"), null);
+  assert.deepEqual(calls, []);
 }));
