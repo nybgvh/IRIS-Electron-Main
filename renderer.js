@@ -2489,7 +2489,7 @@ const ReferencesPage = (function () {
     return `
       <div class="ref-row" data-id="${row.id}">
         <div class="ref-thumb">
-          ${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.parentElement.classList.add('img-error')"/>` : "<span>§</span>"}
+          ${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy"/>` : "<span>§</span>"}
         </div>
         <div class="ref-main">
           <div class="ref-line1">
@@ -2600,6 +2600,13 @@ const ReferencesPage = (function () {
 
   function wire() {
     const c = r.container;
+
+    // A thumbnail whose file is gone shows the placeholder. Inline onerror
+    // handlers are blocked by the page CSP, and error events do not bubble.
+    const list = c.querySelector(".ref-list");
+    if (list) list.addEventListener("error", (e) => {
+      if (e.target.tagName === "IMG") e.target.parentElement.classList.add("img-error");
+    }, true);
 
     const exportMain = c.querySelector("#ref-export-main");
     if (exportMain) exportMain.addEventListener("click", exportTxt);
