@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
+const db = require("./database");
 const gbif = require("./gbif-service");
 const { _sniffImage: sniffImage } = gbif;
 
@@ -38,3 +42,88 @@ test("sniffImage rejects HTML pages, other data and buffers that are too short",
   assert.equal(sniffImage(null), null);
   assert.equal(sniffImage(undefined), null);
 });
+
+// ── saveImport ────────────────────────────────────────────────────────────────
+
+const user = { id: 3 };
+let userData;
+
+test.before(async () => {
+  userData = fs.mkdtempSync(path.join(os.tmpdir(), "iris-gbif-db-"));
+  await db.init(userData);
+});
+test.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+
+// Stands in for api.gbif.org. Each test gets its own output folder.
+async function withLibrary(fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "iris-gbif-root-"));
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    const body = /\/dataset\//.test(url)
+      ? { title: "Test herbarium", doi: "10.0000/test", citation: { text: "Test herbarium (2026)." } }
+      : { key: 1, datasetKey: "ds-1", scientificName: "Quercus alba L.",
+          media: [{ type: "StillImage", identifier: "https://example.org/image" }] };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  try { await fn(root, calls); }
+  finally {
+    globalThis.fetch = realFetch;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const gbifFiles = root => {
+  const dir = path.join(root, "_gbif");
+  return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+};
+
+for (const [label, bytes, name] of [
+  ["JPEG", JPEG, "GBIF_101.jpg"], ["PNG", PNG, "GBIF_101.png"],
+  ["WebP", WEBP, "GBIF_101.webp"], ["GIF", GIF89, "GBIF_101.gif"],
+]) {
+  test(`saveImport keeps ${label} bytes as they are, under their real extension`, () => withLibrary(async root => {
+    const row = await gbif.saveImport(user, root, "101", "data:image/x;base64," + bytes.toString("base64"));
+    assert.equal(row.imported, true);
+    assert.equal(row.file_path, path.join(root, "_gbif", name));
+    assert.deepEqual(gbifFiles(root), [name]);
+    assert.deepEqual(fs.readFileSync(row.file_path), bytes);
+    assert.equal(db.findGbifByGbifId(user.id, root, "101").file_path, row.file_path);
+  }));
+}
+
+test("an HTML page or a too-short download is rejected as before, with no file and no row", () => withLibrary(async (root, calls) => {
+  await assert.rejects(gbif.saveImport(user, root, "104", HTML),
+    /The download for GBIF 104 was not a valid image — the host likely blocked it\./);
+  await assert.rejects(gbif.saveImport(user, root, "104", JPEG.subarray(0, 8)),
+    /was not a valid image/);
+  assert.deepEqual(gbifFiles(root), []);
+  assert.equal(db.findGbifByGbifId(user.id, root, "104"), null);
+  assert.deepEqual(calls, []);
+}));
+
+test("an occurrence already in the library is not saved again", () => withLibrary(async root => {
+  const first = await gbif.saveImport(user, root, "105", PNG);
+  const again = await gbif.saveImport(user, root, "105", JPEG);
+  assert.equal(again.duplicate, true);
+  assert.equal(again.id, first.id);
+  assert.deepEqual(gbifFiles(root), ["GBIF_105.png"]);
+  assert.deepEqual(fs.readFileSync(first.file_path), PNG);
+}));
+
+test("an old row named .jpg still counts as imported and keeps its file", () => withLibrary(async root => {
+  // Before the real extension was kept, every file was GBIF_<id>.jpg, whatever its bytes.
+  const oldPath = path.join(root, "_gbif", "GBIF_106.jpg");
+  fs.mkdirSync(path.dirname(oldPath), { recursive: true });
+  fs.writeFileSync(oldPath, PNG);
+  const old = db.createGbifSource({ user_id: user.id, root_dir: root, gbif_id: "106", file_path: oldPath });
+  const again = await gbif.saveImport(user, root, "106", WEBP);
+  assert.equal(again.duplicate, true);
+  assert.equal(again.file_path, oldPath);
+  assert.deepEqual(gbifFiles(root), ["GBIF_106.jpg"]);
+  assert.deepEqual(fs.readFileSync(oldPath), PNG);
+  assert.equal(gbif.list(user, root).find(r => r.id === old.id).file_path, oldPath);
+  gbif.remove(user, old.id);
+  assert.deepEqual(gbifFiles(root), []);
+}));

@@ -148,7 +148,8 @@ async function saveImport(user, rootDir, ref, imageData) {
   if (buffer.length > MAX_IMAGE_BYTES) throw new Error("Image exceeds the 60 MB limit.");
   // Reject non-images (e.g. an HTML "Request Rejected" page a bot-blocking host
   // returned) BEFORE storing, so a broken item is never created in the library.
-  if (!sniffImage(buffer)) {
+  const type = sniffImage(buffer);
+  if (!type) {
     throw new Error(`The download for GBIF ${id} was not a valid image — the host likely blocked it.`);
   }
 
@@ -156,7 +157,7 @@ async function saveImport(user, rootDir, ref, imageData) {
 
   const gbifDir = path.join(root, GBIF_DIRNAME);
   fs.mkdirSync(gbifDir, { recursive: true });
-  const filePath = path.join(gbifDir, `GBIF_${id}.jpg`);
+  const filePath = path.join(gbifDir, `GBIF_${id}${type.ext}`);
   fs.writeFileSync(filePath, buffer);
 
   const row = db.createGbifSource({
