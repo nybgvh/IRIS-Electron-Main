@@ -2930,8 +2930,13 @@ const ReferencesPage = (function () {
         if (state.rootDir !== root) return;
         if (await load()) render();
         if (GbifPage.isMounted()) GbifPage.refresh();
+        const why = res && (res.species || []).length ? `, because ${speciesUse(res.species)} this image` : "";
         toast(res && res.kept
-          ? `Library image deleted. The citation stays in References${(res.species || []).length ? `, because ${speciesUse(res.species)} this image` : ""}.`
+          ? (res.fileKept === "shared"
+            ? `Removed from your library. The image file stays in the library folder because another library entry uses it, and the citation stays in References${why}.`
+            : res.fileKept
+            ? `Removed from your library. The image file was not deleted because it is not in the library folder, and the citation stays in References${why}.`
+            : `Library image deleted. The citation stays in References${why}.`)
           : "Reference removed.");
       } catch (err) {
         b.disabled = false;

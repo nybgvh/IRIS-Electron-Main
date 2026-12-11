@@ -557,7 +557,9 @@ function removeBookmark(user, id) {
 // only when it is in the row's library folder and no other library row (also
 // of another account using the same output folder) still names it. A row whose
 // image is in a species project keeps its citation for References and the
-// exports: only its library file goes, and { ok, kept, species } is returned.
+// exports: only its library file goes, and { ok, kept, species } is returned,
+// with fileKept set when its file stayed on disk: "shared" when another
+// library row names it, "outside" when it is not in the library folder.
 function remove(user, id) {
   const row = db.getGbifSource(user.id, id);
   if (!row) throw new Error("GBIF reference not found.");
@@ -565,6 +567,7 @@ function remove(user, id) {
   const file = libraryFile(row);
   const shared = file && (db.countOtherGbifFileUses(row.id, row.file_path) > 0 ||
     (file !== row.file_path && db.countOtherGbifFileUses(row.id, file) > 0));
+  const fileKept = !row.file_path ? null : !file ? "outside" : shared ? "shared" : null;
   if (species.length) {
     db.clearGbifFilePath(user.id, id);
   } else {
@@ -576,7 +579,9 @@ function remove(user, id) {
   }
   // After the database change, so a failed one never costs the file.
   if (file && !shared) { try { fs.unlinkSync(file); } catch (_) { /* already gone */ } }
-  return species.length ? { ok: true, kept: true, species } : { ok: true };
+  return species.length
+    ? { ok: true, kept: true, species, ...(fileKept ? { fileKept } : {}) }
+    : { ok: true };
 }
 
 module.exports = {

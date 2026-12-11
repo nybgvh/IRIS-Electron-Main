@@ -600,9 +600,21 @@ test("remove() of a linked row whose file is shared keeps both the file and the 
   db.createGbifSource({ user_id: bob.id, root_dir: root, gbif_id: a.gbif_id, file_path: a.file_path });
   speciesWith(alice, root, "Quercus_alba", [`GBIF_${a.gbif_id}.jpg`]);
   db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
-  assert.equal(gbif.remove(alice, a.id).kept, true);
+  assert.deepEqual(gbif.remove(alice, a.id), { ok: true, kept: true, species: ["Quercus_alba"], fileKept: "shared" });
   assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
   assert.equal(db.getGbifSource(alice.id, a.id).file_path, null);
+});
+
+test("remove() of a linked row whose file is outside the library folder says the file stayed", () => {
+  const root = makeRoot();
+  const pics = newPics(root, "Quercus_rubra");
+  const theirs = path.join(pics, "GBIF_1.jpg");
+  fs.writeFileSync(theirs, JPEG);
+  const row = db.createGbifSource({ user_id: alice.id, root_dir: root, gbif_id: String(nextGbifId++), file_path: theirs });
+  speciesWith(alice, root, "Quercus_alba", ["GBIF_1.jpg"]);
+  db.linkGbifToSpecies(alice.id, root, row.id, "Quercus_alba", "GBIF_1.jpg");
+  assert.deepEqual(gbif.remove(alice, row.id), { ok: true, kept: true, species: ["Quercus_alba"], fileKept: "outside" });
+  assert.deepEqual(fs.readFileSync(theirs), JPEG);
 });
 
 test("remove() refuses another user's row and changes nothing", () => {
