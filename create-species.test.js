@@ -241,7 +241,7 @@ test("a folder that is on disk but not in the list is named as such", async () =
   try {
     fakeDb.upsertSpecies({ userId: 7, name: "Carissa_spinarum", displayName: "Carissa spinarum", rootDir: dirs.root });
     const unlisted = await createSpeciesFolder(user, dirs.root, "quercus alba", copyAll(dirs.images));
-    assert.match(unlisted.error, /^A folder named "Quercus_alba" already exists .*not in your species list\. .*Import existing species folders/);
+    assert.equal(unlisted.error, 'A folder named "Quercus_alba" already exists in the output folder, but it is not in your species list. Choose a different name, or move that folder out of the output folder first.');
     const listed = await createSpeciesFolder(user, dirs.root, "Carissa spinarum", copyAll(dirs.images));
     assert.match(listed.error, /^"Carissa spinarum" already exists\. Please delete it first/);
     assertExistingKept(dirs);
