@@ -2784,6 +2784,7 @@ const ReferencesPage = (function () {
         <div class="ref-actions">
           <button class="btn ghost sm" data-copy="${row.id}">Copy citation</button>
           ${thumb ? `<button class="btn ghost sm" data-view="${row.id}">View image</button>` : ""}
+          ${thumb && row.hidden && !(row.species || []).length ? `<button class="btn ghost sm" data-unhide="${row.id}" title="Put this image back in the GBIF selection, from which you can create a species project">Add to selection</button>` : ""}
           <button class="btn danger sm" data-del="${row.id}">Remove</button>
         </div>
       </div>`;
@@ -2903,6 +2904,20 @@ const ReferencesPage = (function () {
       const row = r.rows.find(x => x.id === Number(b.dataset.view));
       if (!row || !row.file_path) return;
       openLightbox(fileUri(row.file_path), `GBIF ${row.gbif_id}${row.scientific_name ? " — " + row.scientific_name : ""}`);
+    }));
+    c.querySelectorAll("[data-unhide]").forEach(b => b.addEventListener("click", async () => {
+      const root = state.rootDir;
+      if (!root) return;
+      b.disabled = true;
+      try {
+        await window.api.gbif.setHidden(root, [Number(b.dataset.unhide)], false);
+        if (state.rootDir === root) toast("Added to the GBIF selection.");
+      } catch (err) {
+        if (state.rootDir === root) toast(`Could not change the selection: ${err.message}`, "error");
+      }
+      if (state.rootDir !== root) return;
+      if (await load()) render();
+      if (GbifPage.isMounted()) GbifPage.refresh();
     }));
     c.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
       const row = r.rows.find(x => x.id === Number(b.dataset.del));
