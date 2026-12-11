@@ -2171,11 +2171,12 @@ const GbifPage = (function () {
           <div class="gbif-dups-head">${dupIds.length} already in this library — these will be skipped (not re-downloaded):</div>
           <div class="gbif-dups-ids">${dupIds.map(id => `<span class="dup-id">${esc(id)}</span>`).join("")}</div>
         </div>` : "";
-      // Images removed from the selection earlier: with new images to download
-      // they come back through this box (as with Add to Library); with none,
-      // through the only action button.
+      // Images removed from the selection earlier come back only when the user
+      // asks: with new images to download, through this box (unchecked, so a
+      // download never undoes a removal); with none, through the only action
+      // button.
       const restoreBox = info.restorable && !noPending ? `
-        <p><label class="settings-check"><input type="checkbox" id="gbif-restore" checked />
+        <p><label class="settings-check"><input type="checkbox" id="gbif-restore" />
           Also put the ${info.restorable} image(s) removed earlier back in the selection (nothing is downloaded)</label></p>` : "";
       const onKey = (e) => { if (e.key === "Escape") done(null); };
       const done = (v) => { g.prompting = false; document.removeEventListener("keydown", onKey); rootEl.innerHTML = ""; resolve(v); };
