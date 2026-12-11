@@ -72,7 +72,7 @@ test("the library list leaves out raw_json and says which rows are hidden", () =
   assert.equal(db.listGbifLibrary(1, "/lib").find(r => r.id === b.id).hidden, 0);
 });
 
-test("links and hidden flags belong to one user, even in a shared folder", () => {
+test("links and hidden flags belong to one user, even in a shared folder", async () => {
   const root = "/shared";
   const mine = addSource(1, root), theirs = addSource(2, root);
   addSpecies(1, root, "Quercus_alba");
@@ -89,6 +89,7 @@ test("links and hidden flags belong to one user, even in a shared folder", () =>
   assert.deepEqual(db.listGbifLinks(2, root), []);
   assert.deepEqual(db.listGbifLibrary(2, root).map(r => [r.id, r.hidden]), [[theirs.id, 0]]);
   assert.deepEqual(db.listGbifLibrary(1, root).map(r => [r.id, r.hidden]), [[mine.id, 1]]);
+  assert.deepEqual(await savedRows("SELECT user_id FROM gbif_tray_hidden WHERE gbif_source_id=?", [theirs.id]), []);
 
   // Unlinking by another user's id changes nothing.
   db.unlinkGbifSource(2, mine.id);
