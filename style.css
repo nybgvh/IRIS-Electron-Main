@@ -186,7 +186,8 @@
 /* Keep the address on one line when it fits; break only when it is longer than the row. */
 #verification-email { color: var(--text-primary); display: inline-block; max-width: 100%; overflow-wrap: anywhere; vertical-align: bottom; }
 
-#auth-error {
+#auth-error,
+.gbif-modal-error {
   background: rgba(176, 104, 104, 0.15);
   border: 1px solid #b06868;
   border-radius: var(--radius-sm);
@@ -1907,14 +1908,6 @@ body.platform-mac #tabbar { padding-left: 82px; }
   border-radius: var(--radius-sm);
   padding: 9px 11px;
   color: var(--warn-text);
-  font-size: 12px;
-}
-.gbif-modal-error {
-  background: rgba(176,104,104,0.15);
-  border: 1px solid #b06868;
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  color: #d48888;
   font-size: 12px;
 }
 .gbif-subset-row { margin-top: 10px; }
