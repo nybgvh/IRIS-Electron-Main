@@ -42,8 +42,14 @@ const fakeOcr = {
   },
 };
 
-// Only what pending-images asks: every species is known to user 5.
-const fakeDb = { getSpeciesByName: (userId) => (userId === 5 ? { id: 1 } : undefined) };
+// Only what pending-images and the species' stored modes ask: every species
+// is known to user 5.
+const fakeDb = {
+  getSpeciesByName: (userId) => (userId === 5 ? { id: 1 } : undefined),
+  modes: new Map(),
+  getSpeciesMode(userId, rootDir, name) { return this.modes.get(`${userId}|${rootDir}|${name}`) ?? null; },
+  setSpeciesMode(userId, rootDir, name, mode) { this.modes.set(`${userId}|${rootDir}|${name}`, mode); },
+};
 
 let userData;
 const roots = [];
@@ -221,6 +227,43 @@ test("run-voucher-pipeline checks the mode; Gemini still needs its key", async (
     assert.deepEqual(result, { error: "No Gemini API key set. Add it in Settings." });
     assert.equal(evs.length, 0);
   }
+});
+
+test("a mode asked for sticks for the species' later runs; a refused run stores nothing", async () => {
+  const { root, dir } = makeSpecies({ "a.jpg": "TEXT:x", "b.jpg": "TEXT:y" }, ["a"]);
+  assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "gemini");
+  assert.deepEqual((await run(root)).result, { error: "No Gemini API key set. Add it in Settings." });
+
+  assert.deepEqual((await run(root, { mode: "ocr" })).result, { ok: true });
+  assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "ocr");
+  assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "ocr");
+
+  // Add Images: a run without a mode reads the new image with OCR, no key needed.
+  fs.writeFileSync(path.join(dir, "pics", "c.jpg"), "TEXT:z");
+  assert.deepEqual((await run(root)).result, { ok: true });
+  assert.deepEqual(lastEngine().reads, ["TEXT:z"]);
+
+  fs.writeFileSync(path.join(dir, "pics", "d.jpg"), "TEXT:w");
+  assert.deepEqual((await run(root, { mode: "gemini" })).result, { error: "No Gemini API key set. Add it in Settings." });
+  assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), "ocr");
+});
+
+test("without a stored mode a run follows the engine of the species' newest result", async () => {
+  const { root, dir } = makeSpecies({ "a.jpg": "TEXT:x", "b.jpg": "TEXT:y", "c.jpg": "TEXT:z" }, ["a", "b"]);
+  const ocrRecord = { filename: "b.jpg", transcription_engine: "tesseract.js 7.0.0 (eng, LSTM)", ocr: "y", formatted_json: {} };
+  fs.writeFileSync(path.join(dir, "b.json"), JSON.stringify(ocrRecord));
+  const at = (stem, seconds) => fs.utimesSync(path.join(dir, `${stem}.json`), seconds, seconds);
+  at("a", 1_700_000_000); at("b", 1_700_000_100);
+  assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "ocr");
+  assert.deepEqual((await run(root)).result, { ok: true });
+  assert.deepEqual(lastEngine().reads, ["TEXT:z"]);
+  assert.equal(fakeDb.getSpeciesMode(5, root, "Carissa_spinarum"), null); // no mode asked, none stored
+
+  // The Gemini result (no engine named) is the newest now.
+  fs.rmSync(path.join(dir, "c.json"));
+  at("a", 1_700_000_200);
+  assert.equal(await invoke("species-mode", root, "Carissa_spinarum"), "gemini");
+  assert.deepEqual((await run(root)).result, { error: "No Gemini API key set. Add it in Settings." });
 });
 
 test("pending-images counts for the mode asked for", async () => {

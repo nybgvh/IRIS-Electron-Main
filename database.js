@@ -138,6 +138,16 @@ const SCHEMA = `
     gbif_source_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, gbif_source_id)
   );
+
+  -- Per species: how its images are transcribed ("gemini" for herbarium
+  -- labels, "ocr" for printed text read by Tesseract on this computer).
+  CREATE TABLE IF NOT EXISTS species_options (
+    user_id         INTEGER NOT NULL,
+    root_dir        TEXT NOT NULL,
+    species_name    TEXT NOT NULL,
+    transcribe_mode TEXT NOT NULL DEFAULT 'gemini',
+    PRIMARY KEY (user_id, root_dir, species_name)
+  );
 `;
 
 // ── Persist ───────────────────────────────────────────────────────────────────
@@ -399,6 +409,28 @@ function deleteSpeciesRows(userId, name, rootDir) {
   });
 }
 
+// ── Species options (scoped to user) ──────────────────────────────────────────
+// The stored transcription mode of a species, or null when none is stored.
+function getSpeciesMode(userId, rootDir, name) {
+  const row = get("SELECT transcribe_mode FROM species_options WHERE user_id=? AND root_dir=? AND species_name=?",
+    [userId, rootDir, name]);
+  return row ? row.transcribe_mode : null;
+}
+
+// Stores the transcription mode of a species. Does nothing unless the species
+// belongs to this user and folder.
+function setSpeciesMode(userId, rootDir, name, mode) {
+  run(`
+    INSERT INTO species_options (user_id, root_dir, species_name, transcribe_mode)
+    SELECT user_id, root_dir, name, ? FROM species WHERE user_id=? AND root_dir=? AND name=?
+    ON CONFLICT(user_id, root_dir, species_name) DO UPDATE SET transcribe_mode=excluded.transcribe_mode
+  `, [mode, userId, rootDir, name]);
+}
+
+function deleteSpeciesOptions(userId, rootDir, name) {
+  run("DELETE FROM species_options WHERE user_id=? AND root_dir=? AND species_name=?", [userId, rootDir, name]);
+}
+
 // ── GBIF library ──────────────────────────────────────────────────────────────
 function createGbifSource(rec) {
   run(`INSERT INTO gbif_sources (
@@ -550,6 +582,7 @@ module.exports = {
   upsertSpecimens, getSpecimens,
   upsertPics, getPicsMap,
   deleteSpecies, deleteSpeciesRows,
+  getSpeciesMode, setSpeciesMode, deleteSpeciesOptions,
   transaction,
   createGbifSource, findGbifByGbifId, listGbifSources, getGbifSource, removeGbifSource,
   listGbifLibrary, clearGbifFilePath, countOtherGbifFileUses,

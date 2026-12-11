@@ -548,13 +548,66 @@ function countPendingImages(rootDir, speciesName, mode = "gemini") {
 // pages, read by Tesseract on this computer without any network access.
 const TRANSCRIBE_MODES = ["gemini", "ocr"];
 
+// The mode a renderer asked for in `opts` ({ mode }): undefined when it named
+// none, null when it is not a known mode.
+function requestedMode(opts) {
+  if (opts == null) return undefined;
+  if (typeof opts !== "object") return null;
+  if (opts.mode == null) return undefined;
+  return TRANSCRIBE_MODES.includes(opts.mode) ? opts.mode : null;
+}
+
 // The mode a renderer asked for in `opts` ({ mode }): "gemini" when it is
 // missing, null when it is not a known mode.
 function transcribeMode(opts) {
-  if (opts == null) return "gemini";
-  if (typeof opts !== "object") return null;
-  const mode = opts.mode == null ? "gemini" : opts.mode;
-  return TRANSCRIBE_MODES.includes(mode) ? mode : null;
+  const mode = requestedMode(opts);
+  return mode === undefined ? "gemini" : mode;
+}
+
+// The mode a species' run uses, the first rule that applies: the mode asked
+// for; the mode stored for the species; "ocr" when its newest result was read
+// by Tesseract (a species with no stored mode, for example one made before
+// modes were stored, or added to this account with "Import existing species
+// folders"); else "gemini". recordedEngine() gives that newest result's
+// transcription_engine and is called only when nothing is stored.
+function resolveTranscribeMode(asked, stored, recordedEngine) {
+  if (TRANSCRIBE_MODES.includes(asked))  return asked;
+  if (TRANSCRIBE_MODES.includes(stored)) return stored;
+  return /^tesseract/i.test(String(recordedEngine() || "")) ? "ocr" : "gemini";
+}
+
+// The transcription_engine of the newest result (<stem>.json) in speciesDir,
+// or null when there is none or it names no engine. Only reads the folder.
+function newestResultEngine(speciesDir) {
+  try {
+    let newest = null;
+    for (const f of fs.readdirSync(speciesDir)) {
+      if (!f.endsWith(".json") || f.startsWith("red_list_summary")) continue;
+      try {
+        const time = fs.statSync(path.join(speciesDir, f)).mtimeMs;
+        if (!newest || time > newest.time) newest = { f, time };
+      } catch (_) {}
+    }
+    if (!newest) return null;
+    const data = JSON.parse(fs.readFileSync(path.join(speciesDir, newest.f), "utf-8"));
+    return data && typeof data.transcription_engine === "string" ? data.transcription_engine : null;
+  } catch (_) { return null; }
+}
+
+// The mode of species speciesName of `user` in rootDir, or `asked` when it is
+// a mode (see resolveTranscribeMode).
+function speciesMode(user, rootDir, speciesName, asked) {
+  return resolveTranscribeMode(asked, db.getSpeciesMode(user.id, rootDir, speciesName), () => {
+    const dir = speciesDirIn(rootDir, speciesName);
+    return dir ? newestResultEngine(dir) : null;
+  });
+}
+
+// Stores the mode of a species for its later runs. Never throws: a mode that
+// was not stored only means later runs fall back to the other rules.
+function storeSpeciesMode(user, rootDir, speciesName, mode) {
+  try { db.setSpeciesMode(user.id, rootDir, speciesName, mode); }
+  catch (err) { console.warn(`[IRIS] Could not store the transcription mode of ${speciesName}: ${err.message}`); }
 }
 
 // ── Images OCR found no text in ───────────────────────────────────────────────
@@ -808,6 +861,15 @@ handleApp("pending-images", async (_e, rootDir, speciesName, opts) => {
   } catch (err) { return 0; }
 });
 
+// ── IPC: species-mode ─────────────────────────────────────────────────────────
+// How the species' images are transcribed when a run names no mode: "gemini"
+// or "ocr" (see speciesMode). Read-only.
+handleApp("species-mode", async (_e, rootDir, speciesName) => {
+  const user = requireUser();
+  if (!db.getSpeciesByName(user.id, speciesName, rootDir)) return "gemini";
+  return speciesMode(user, rootDir, speciesName);
+});
+
 // ── IPC: refresh-species ──────────────────────────────────────────────────────
 handleApp("refresh-species", async (_e, rootDir, speciesName) => {
   try {
@@ -894,12 +956,13 @@ function leftoverNote(dir) {
   return `You can delete this folder yourself. Finder hides it because its name starts with a dot, so paste this path into Finder's Go > Go to Folder (Cmd+Shift+G) or File Explorer's address bar:\n${dir}`;
 }
 
-// Forgets a species in the database: its rows and its links to GBIF library
-// rows, in one transaction, so its library images return to the GBIF
-// selection. The library rows and their files stay.
+// Forgets a species in the database: its rows, its stored options and its
+// links to GBIF library rows, in one transaction, so its library images return
+// to the GBIF selection. The library rows and their files stay.
 function forgetSpecies(user, rootDir, speciesName) {
   db.transaction(() => {
     db.deleteSpeciesRows(user.id, speciesName, rootDir);
+    db.deleteSpeciesOptions(user.id, rootDir, speciesName);
     db.unlinkGbifSpecies(user.id, rootDir, speciesName);
   });
 }
@@ -1043,18 +1106,24 @@ async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
   }
 }
 
-handleApp("create-species", async (_e, speciesName, imagePaths) => {
+// opts.mode: how the species' images are transcribed, "gemini" (the default)
+// or "ocr"; stored for the species once it exists.
+handleApp("create-species", async (_e, speciesName, imagePaths, opts) => {
   try {
     const user       = requireUser();
+    const mode       = transcribeMode(opts);
+    if (!mode) return { error: "Unknown transcription mode." };
     const settings   = loadSettings();
     const outputRoot = settings.outputRoot;
     if (!outputRoot) return { error: "No output root folder set. Add it in Settings." };
 
-    return await createSpeciesFolder(user, outputRoot, speciesName, async picsDir => {
+    const created = await createSpeciesFolder(user, outputRoot, speciesName, async picsDir => {
       for (const src of imagePaths) {
         fs.copyFileSync(src, path.join(picsDir, path.basename(src)));
       }
     });
+    if (created.ok) storeSpeciesMode(user, created.rootDir, created.folderName, mode);
+    return created;
   } catch (err) {
     return { error: err.message };
   }
@@ -1404,11 +1473,16 @@ async function runVoucherNative(rootDir, speciesName, { mode = "gemini" } = {}) 
   send({ event: "closed", code: 0 });
 }
 
-// opts.mode: "gemini" (default) or "ocr"; OCR needs no key or token.
+// opts.mode: "gemini" or "ocr"; OCR needs no key or token. Without a mode the
+// species' own mode is used (see speciesMode). A mode asked for is stored for
+// the species, so a choice made in the retry box sticks for later runs such as
+// Add Images.
 handleApp("run-voucher-pipeline", async (_e, rootDir, speciesName, opts) => {
   if (activeRun) return { error: "A pipeline is already running." };
-  const mode = transcribeMode(opts);
-  if (!mode) return { error: "Unknown transcription mode." };
+  const user  = requireUser();
+  const asked = requestedMode(opts);
+  if (asked === null) return { error: "Unknown transcription mode." };
+  const mode  = speciesMode(user, rootDir, speciesName, asked);
   if (mode === "gemini") {
     const settings = loadSettings();
     const vv = buildVvConfig(settings);
@@ -1418,6 +1492,7 @@ handleApp("run-voucher-pipeline", async (_e, rootDir, speciesName, opts) => {
       return { error: "No Gemini API key set. Add it in Settings." };
     }
   }
+  if (asked) storeSpeciesMode(user, rootDir, speciesName, asked);
   try { await runVoucherNative(rootDir, speciesName, { mode }); return { ok: true }; }
   catch (err) { return { error: err.message }; }
 });
@@ -1486,6 +1561,7 @@ async function createGbifProject(user, rootDir, name, sourceIds) {
     }
   });
   if (created.error) return created;
+  storeSpeciesMode(user, created.rootDir, created.folderName, "gemini");
 
   const warnings = [];
   try {
