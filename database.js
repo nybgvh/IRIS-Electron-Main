@@ -116,6 +116,28 @@ const SCHEMA = `
   CREATE UNIQUE INDEX IF NOT EXISTS idx_gbif_user_root_id     ON gbif_sources(user_id, root_dir, gbif_id);
   CREATE INDEX        IF NOT EXISTS idx_gbif_user_root        ON gbif_sources(user_id, root_dir);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_gbif_bm_user_root_url ON gbif_bookmarks(user_id, root_dir, url);
+
+  -- Library rows copied into a species project: one row per library image and
+  -- species, with the file name of its copy in <species>/pics/.
+  CREATE TABLE IF NOT EXISTS gbif_species_links (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
+    root_dir       TEXT NOT NULL,
+    gbif_source_id INTEGER NOT NULL,
+    species_name   TEXT NOT NULL,
+    file_name      TEXT NOT NULL,
+    created_at     TEXT DEFAULT (datetime('now')),
+    UNIQUE(gbif_source_id, species_name)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gbif_links_sp ON gbif_species_links(user_id, root_dir, species_name);
+
+  -- Library rows the user removed from the GBIF selection (the rows and their
+  -- files stay in the library).
+  CREATE TABLE IF NOT EXISTS gbif_tray_hidden (
+    user_id        INTEGER NOT NULL,
+    gbif_source_id INTEGER NOT NULL,
+    PRIMARY KEY (user_id, gbif_source_id)
+  );
 `;
 
 // ── Persist ───────────────────────────────────────────────────────────────────
@@ -416,6 +438,82 @@ function removeGbifSource(userId, id) {
   run("DELETE FROM gbif_sources WHERE user_id=? AND id=?", [userId, id]);
 }
 
+// The library rows of a folder without raw_json (the full API record, the
+// bulk of each row), each with hidden = 1 when the user removed it from the
+// selection.
+function listGbifLibrary(userId, rootDir) {
+  return all(`
+    SELECT g.id, g.user_id, g.root_dir, g.gbif_id, g.file_path, g.occurrence_url, g.image_url,
+           g.citation, g.scientific_name, g.dataset_key, g.dataset_title, g.dataset_doi,
+           g.publisher, g.catalog_number, g.country, g.latitude, g.longitude, g.created_at,
+           EXISTS (SELECT 1 FROM gbif_tray_hidden h
+                   WHERE h.user_id = g.user_id AND h.gbif_source_id = g.id) AS hidden
+    FROM gbif_sources g
+    WHERE g.user_id=? AND g.root_dir=?
+    ORDER BY g.created_at DESC, g.id DESC
+  `, [userId, rootDir]);
+}
+
+// Keeps the row (its citation) but forgets its library file.
+function clearGbifFilePath(userId, id) {
+  run("UPDATE gbif_sources SET file_path=NULL WHERE user_id=? AND id=?", [userId, id]);
+}
+
+// How many library rows other than `id`, of any user, name the file at
+// filePath (two accounts can share an output folder). Letter case is ignored,
+// so a doubtful match keeps the file rather than deleting it.
+function countOtherGbifFileUses(id, filePath) {
+  return get("SELECT COUNT(*) AS n FROM gbif_sources WHERE id<>? AND file_path=? COLLATE NOCASE",
+    [id, filePath]).n;
+}
+
+// ── GBIF library rows in species projects ─────────────────────────────────────
+// Records that library row sourceId was copied into species speciesName as
+// pics/fileName. Does nothing unless the row belongs to this user and folder.
+function linkGbifToSpecies(userId, rootDir, sourceId, speciesName, fileName) {
+  run(`
+    INSERT INTO gbif_species_links (user_id, root_dir, gbif_source_id, species_name, file_name)
+    SELECT user_id, root_dir, id, ?, ? FROM gbif_sources WHERE user_id=? AND root_dir=? AND id=?
+    ON CONFLICT(gbif_source_id, species_name) DO UPDATE SET
+      file_name=excluded.file_name, created_at=datetime('now')
+  `, [speciesName, fileName, userId, rootDir, sourceId]);
+}
+
+// The links of a folder whose species still exists for this user; links of a
+// deleted species are left out.
+function listGbifLinks(userId, rootDir) {
+  return all(`
+    SELECT l.gbif_source_id, l.species_name, l.file_name
+    FROM gbif_species_links l
+    JOIN species s ON s.user_id = l.user_id AND s.root_dir = l.root_dir AND s.name = l.species_name
+    WHERE l.user_id=? AND l.root_dir=?
+    ORDER BY l.species_name, l.gbif_source_id
+  `, [userId, rootDir]);
+}
+
+function unlinkGbifSpecies(userId, rootDir, name) {
+  run("DELETE FROM gbif_species_links WHERE user_id=? AND root_dir=? AND species_name=?", [userId, rootDir, name]);
+}
+
+function unlinkGbifSource(userId, sourceId) {
+  run("DELETE FROM gbif_species_links WHERE user_id=? AND gbif_source_id=?", [userId, sourceId]);
+}
+
+// Removes library rows from the selection (hidden = true) or puts them back,
+// in one transaction. Only this user's rows can be hidden.
+function setGbifHidden(userId, sourceIds, hidden) {
+  transaction(() => {
+    for (const id of sourceIds) {
+      if (hidden) {
+        run(`INSERT OR IGNORE INTO gbif_tray_hidden (user_id, gbif_source_id)
+             SELECT user_id, id FROM gbif_sources WHERE user_id=? AND id=?`, [userId, id]);
+      } else {
+        run("DELETE FROM gbif_tray_hidden WHERE user_id=? AND gbif_source_id=?", [userId, id]);
+      }
+    }
+  });
+}
+
 function createGbifBookmark(rec) {
   run("INSERT INTO gbif_bookmarks (user_id, root_dir, url, label) VALUES (?,?,?,?)",
     [rec.user_id, rec.root_dir, rec.url, rec.label ?? null]);
@@ -454,5 +552,7 @@ module.exports = {
   deleteSpecies, deleteSpeciesRows,
   transaction,
   createGbifSource, findGbifByGbifId, listGbifSources, getGbifSource, removeGbifSource,
+  listGbifLibrary, clearGbifFilePath, countOtherGbifFileUses,
+  linkGbifToSpecies, listGbifLinks, unlinkGbifSpecies, unlinkGbifSource, setGbifHidden,
   createGbifBookmark, findGbifBookmarkByUrl, findGbifBookmarkById, listGbifBookmarks, removeGbifBookmark,
 };
