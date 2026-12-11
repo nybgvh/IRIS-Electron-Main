@@ -603,10 +603,20 @@ function remove(user, id) {
   // An offline output folder (unmounted drive, dropped share) makes every
   // species pics/ folder read as gone, so nothing could tell that a species
   // still uses this image. Change nothing until the folder is back.
+  const unavailable = () => new Error(`The output folder ${row.root_dir} is not available. Reconnect it, then remove the reference.`);
   let rootOk = false;
   try { rootOk = fs.statSync(row.root_dir).isDirectory(); } catch (_) { /* unavailable */ }
-  if (!rootOk) throw new Error(`The output folder ${row.root_dir} is not available. Reconnect it, then remove the reference.`);
+  if (!rootOk) throw unavailable();
   const species = linkedSpecies(user, row.root_dir).get(row.id) || [];
+  // A disconnected share can leave its mount point behind as an empty folder,
+  // which passes the check above. When the database still links this row to a
+  // species whose copy the folder no longer shows, the library folder (which
+  // saveImport makes for every row) must be there too.
+  if (!species.length && db.listGbifLinks(user.id, row.root_dir).some(l => l.gbif_source_id === row.id)) {
+    let libraryOk = false;
+    try { libraryOk = fs.statSync(path.join(row.root_dir, GBIF_DIRNAME)).isDirectory(); } catch (_) { /* unavailable */ }
+    if (!libraryOk) throw unavailable();
+  }
   const file = libraryFile(row);
   const shared = file && (db.countOtherGbifFileUses(row.id, row.file_path) > 0 ||
     (file !== row.file_path && db.countOtherGbifFileUses(row.id, file) > 0));

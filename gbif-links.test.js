@@ -617,6 +617,45 @@ test("remove() changes nothing while the row's output folder is unavailable", ()
   assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_alba"]);
 });
 
+test("remove() changes nothing while the output folder is an empty mount point", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const copy = `GBIF_${a.gbif_id}.jpg`;
+  speciesWith(alice, root, "Quercus_alba", [copy]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", copy);
+  const kept = libraryImage(alice, root);
+  speciesWith(alice, root, "Quercus_rubra", [`GBIF_${kept.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, kept.id, "Quercus_rubra", `GBIF_${kept.gbif_id}.jpg`);
+  db.clearGbifFilePath(alice.id, kept.id); // kept only as a citation
+  // The share is disconnected and leaves its mount point behind, empty.
+  const away = `${root}-away`;
+  fs.renameSync(root, away);
+  fs.mkdirSync(root);
+  try {
+    assert.throws(() => gbif.remove(alice, a.id), /The output folder .* is not available/);
+    assert.throws(() => gbif.remove(alice, kept.id), /The output folder .* is not available/);
+  } finally { fs.rmdirSync(root); fs.renameSync(away, root); }
+  for (const [r, file] of [[a, a.file_path], [kept, null]]) {
+    const row = db.getGbifSource(alice.id, r.id);
+    assert.equal(row.file_path, file);
+    assert.equal(row.citation, r.citation);
+  }
+  assert.deepEqual(db.listGbifLinks(alice.id, root).map(l => l.gbif_source_id).sort(), [a.id, kept.id].sort());
+  assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
+  assert.ok(fs.existsSync(path.join(root, "Quercus_alba", "pics", copy)));
+});
+
+test("remove() of a row whose species was deleted outside the app still frees it", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  speciesWith(alice, root, "Quercus_alba", [`GBIF_${a.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
+  fs.rmSync(path.join(root, "Quercus_alba"), { recursive: true }); // its DB row stays
+  assert.deepEqual(gbif.remove(alice, a.id), { ok: true });
+  assert.equal(db.getGbifSource(alice.id, a.id), null);
+  assert.equal(fs.existsSync(a.file_path), false);
+});
+
 test("remove() keeps a library file that another account's row still uses", () => {
   const root = makeRoot();
   const a = libraryImage(alice, root);
