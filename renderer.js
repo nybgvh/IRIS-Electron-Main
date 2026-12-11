@@ -2314,7 +2314,9 @@ const GbifPage = (function () {
     const c = g.container;
     if (!c) return;
     const rows = g.tray.rows;
-    c.querySelector("#gbif-tray").hidden = !rows.length;
+    // Shown even when empty, so the selection and Create can be found before
+    // the first image is added.
+    c.querySelector("#gbif-tray").hidden = !state.rootDir;
     c.querySelector("#gbif-tray-count").textContent = `${rows.length} selected`;
     const tip = "Remove from the selection. The image stays in References, where you can add it back or delete it.";
     c.querySelector("#gbif-strip").innerHTML = rows.slice(0, MAX_THUMBS).map(row => `
