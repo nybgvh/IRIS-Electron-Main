@@ -1491,8 +1491,9 @@ function appendVoucherRawLog(message) {
   voucherLog.scrollTop = voucherLog.scrollHeight;
 }
 
-// Core voucher pipeline runner — called from createSpeciesBtn, addImagesBtn and
-// the species page's "not transcribed yet" button (transcribePending).
+// Core voucher pipeline runner — called from createSpeciesBtn, addImagesBtn,
+// and transcribePending (the species page's "not transcribed yet" button and
+// the GBIF tab's "Create species project…").
 // When nothing at all is transcribed, the species is deleted only if
 // opts.cleanupOnFail is set (New Species, right after creating it); every other
 // caller keeps the species and its images so the user can try again. Callers
@@ -1610,8 +1611,9 @@ addImagesBtn.addEventListener("click", async () => {
   await reloadSpecies(rootDir, speciesName);
 });
 
-// The species page's "N images not transcribed yet" button: transcribes the
-// images that have no result yet. A failed run keeps the species and its images.
+// The species page's "N images not transcribed yet" button, and the GBIF tab's
+// "Create species project…" once the project exists: transcribes the images
+// that have no result yet. A failed run keeps the species and its images.
 async function transcribePending(rootDir, speciesName) {
   if (createSpeciesBtn.disabled || addImagesBtn.disabled) return; // a run is already starting
   // Disabled like Add images, so signOutBlocker() also covers this run.
@@ -1994,6 +1996,11 @@ const GbifPage = (function () {
     const n = g.tray.rows.length;
     const clear = c.querySelector("#gbif-tray-clear");
     if (clear) clear.disabled = !n;
+    const create = c.querySelector("#gbif-tray-create");
+    if (create) {
+      create.disabled = busy || noRoot || !n;
+      create.classList.toggle("ready", n > 0 && !busy && !noRoot);
+    }
   }
 
   function onNav(url) {
@@ -2137,11 +2144,16 @@ const GbifPage = (function () {
     runBulk(items);
   }
 
+  function modalRoot() {
+    let el = document.getElementById("modal-root");
+    if (!el) { el = document.createElement("div"); el.id = "modal-root"; document.body.appendChild(el); }
+    return el;
+  }
+
   function promptImport(info) {
     return new Promise((resolve) => {
       g.prompting = true;
-      let rootEl = document.getElementById("modal-root");
-      if (!rootEl) { rootEl = document.createElement("div"); rootEl.id = "modal-root"; document.body.appendChild(rootEl); }
+      const rootEl = modalRoot();
       const maxN = Math.max(1, info.pending);
       const defN = Math.min(20, maxN);
       const noPending = info.pending === 0;
@@ -2334,6 +2346,145 @@ const GbifPage = (function () {
     hideFromTray(g.tray.rows.map(row => row.id));
   }
 
+  // --- "Create species project…" from the selection -------------------------
+  // The most common genus + species (the first two words of the scientific
+  // name) among the rows, as the suggested species name.
+  function suggestName(rows) {
+    const counts = new Map();
+    for (const row of rows) {
+      const t = String(row.scientific_name || "").trim().split(/\s+/).slice(0, 2).join(" ");
+      if (t) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0])[0] || "";
+  }
+
+  // Asks for the species name, then copies the selected library images into a
+  // new species project in state.rootDir (gbif.createProject). Its own errors
+  // (name taken or invalid, nothing copyable) show in the dialog, which stays
+  // open. While the dialog is open or the request runs, isBusy() blocks sign-out.
+  function promptCreateProject() {
+    const root = state.rootDir;
+    const rows = g.tray.rows.slice();
+    if (!root || !rows.length || g.busy || g.bulk.running || g.prompting) return;
+    const n = rows.length;
+    const ids = rows.map(row => row.id);
+    g.prompting = true;
+    const rootEl = modalRoot();
+    rootEl.innerHTML = `
+      <div class="modal-backdrop gbif-modal-backdrop" data-backdrop>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="gbif-project-title">
+          <div class="modal-title" id="gbif-project-title">Create species project</div>
+          <div class="modal-body">
+            ${n > 500 ? `<p class="gbif-advisory">Specimen summaries of more than 500 images may not perform well.
+              Consider removing some images from the selection first.</p>` : ""}
+            <label class="field-label" for="gbif-project-name">Species name</label>
+            <input class="input" id="gbif-project-name" type="text" autocomplete="off" placeholder="e.g. Carissa spinarum" value="${esc(suggestName(rows))}" />
+            <p>${n} GBIF image(s) from your library will be copied into the new project. Label transcription with Gemini starts automatically.</p>
+            <div class="gbif-modal-error" id="gbif-project-error" hidden></div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn ghost sm" data-act="cancel">Cancel</button>
+            <button class="btn sm" data-act="create">Create &amp; transcribe</button>
+          </div>
+        </div>
+      </div>`;
+
+    const q = (s) => rootEl.querySelector(s);
+    const input = q("#gbif-project-name");
+    const createBtn = q('[data-act="create"]');
+    const cancelBtn = q('[data-act="cancel"]');
+    const errorEl = q("#gbif-project-error");
+    let running = false;
+    const showError = (msg) => { errorEl.textContent = msg || ""; errorEl.hidden = !msg; };
+    const setRunning = (on) => {
+      running = on;
+      g.busy = on;
+      input.disabled = createBtn.disabled = cancelBtn.disabled = on;
+      createBtn.textContent = on ? "Creating…" : "Create & transcribe";
+      updateActionButtons();
+    };
+    const onKey = (e) => { if (e.key === "Escape" && !running) close(); };
+    const close = () => {
+      g.prompting = false;
+      document.removeEventListener("keydown", onKey);
+      rootEl.innerHTML = "";
+      updateActionButtons();
+    };
+    const submit = async () => {
+      if (running) return;
+      const name = input.value.trim();
+      if (!name) { showError("Please enter a species name."); input.focus(); return; }
+      showError("");
+      setRunning(true);
+      let res;
+      try {
+        res = await window.api.gbif.createProject(root, name, ids);
+      } catch (err) {
+        setRunning(false);
+        showError(err.message || "The species project could not be created.");
+        input.focus();
+        return;
+      }
+      close();
+      await projectCreated(root, res); // clears g.busy once transcription has started
+    };
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); submit(); }
+    });
+    createBtn.addEventListener("click", submit);
+    cancelBtn.addEventListener("click", () => { if (!running) close(); });
+    const bd = q("[data-backdrop]");
+    bd.addEventListener("click", (e) => { if (e.target === bd && !running) close(); });
+    document.addEventListener("keydown", onKey);
+    updateActionButtons();
+    setTimeout(() => { input.focus(); input.select(); }, 50);
+  }
+
+  // After gbif.createProject: list and open the new species on the Species tab,
+  // then transcribe its labels. The project is in state.rootDir, which is
+  // already loaded. A failed or key-less run keeps the species and its images
+  // (transcribePending runs with cleanupOnFail: false), and the species page
+  // then offers to transcribe them again.
+  async function projectCreated(root, res) {
+    let run = null;
+    try {
+      loadTray();
+      const notes = [];
+      const missing = res.missing || [];
+      if (missing.length) {
+        notes.push(`${missing.length} image${missing.length === 1 ? "" : "s"} could not be copied: ${missing[0].reason}`);
+      }
+      notes.push(...(res.warnings || []));
+      const made = `Created "${res.displayName}" with ${res.copied} image${res.copied === 1 ? "" : "s"}.`;
+      if (state.rootDir !== root) { // another folder was opened meanwhile
+        toast(`${made} It is in ${root}. ${notes.join(" ")}`.trim());
+        return;
+      }
+
+      let sp = state.species.find(s => s.name === res.folderName);
+      if (!sp) {
+        sp = { name: res.folderName, displayName: res.displayName, hasSummary: false, specimenCount: 0 };
+        state.species.push(sp);
+        state.species.sort((a, b) => a.name.localeCompare(b.name));
+      }
+      els.searchInput.value = "";
+      state.filtered = state.species;
+      renderSpeciesList();
+      updateStats();
+      showTab("species");
+      await selectSpecies(sp);
+
+      if (notes.length) toast(`${made} ${notes.join(" ")}`, (res.warnings || []).length ? "error" : undefined);
+      // Disables Add images at once, so signOutBlocker() covers the run.
+      if (state.rootDir === root) run = transcribePending(root, res.folderName);
+    } finally {
+      g.busy = false;
+      updateActionButtons();
+    }
+    await run;
+  }
+
   // --- bookmarks (saved GBIF searches) -------------------------------------
   async function loadBookmarks() {
     if (!state.rootDir) { g.bookmarks = []; renderBookmarksMenu(); return; }
@@ -2422,6 +2573,7 @@ const GbifPage = (function () {
       if (e.target.tagName === "IMG") e.target.parentElement.classList.add("img-error");
     }, true);
     c.querySelector("#gbif-tray-clear").addEventListener("click", clearTray);
+    c.querySelector("#gbif-tray-create").addEventListener("click", promptCreateProject);
 
     const url = c.querySelector("#gbif-url");
     url.addEventListener("keydown", (e) => {
@@ -2484,6 +2636,7 @@ const GbifPage = (function () {
           <span class="page-meta">Library images not yet in a species project</span>
           <div class="spacer"></div>
           <button class="btn ghost sm" id="gbif-tray-clear" title="Remove all images from the selection. They stay in References.">Clear</button>
+          <button class="btn sm" id="gbif-tray-create" disabled title="Copy the selected images into a new species project and transcribe their labels">Create species project…</button>
         </div>
         <div class="gbif-strip" id="gbif-strip"></div>
       </div>

@@ -1909,6 +1909,14 @@ body.platform-mac #tabbar { padding-left: 82px; }
   color: var(--warn-text);
   font-size: 12px;
 }
+.gbif-modal-error {
+  background: rgba(176,104,104,0.15);
+  border: 1px solid #b06868;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  color: #d48888;
+  font-size: 12px;
+}
 .gbif-subset-row { margin-top: 10px; }
 .gbif-subset-row label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .gbif-subset-row input { width: 84px; }
