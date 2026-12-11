@@ -907,7 +907,7 @@ async function createSpeciesFolder(user, rootDir, displayName, addFiles) {
   if (checked.error) return checked;
   const { folderName } = checked;
   const speciesDir = path.join(rootDir, folderName);
-  const exists = { error: `"${displayName.trim()}" already exists. Please delete it first before creating a new entry with the same name.` };
+  const exists = { error: `"${displayName.trim()}" already exists. Please delete it first before creating a new entry with the same name.`, exists: true };
 
   // Case-insensitive, so case-sensitive file systems (Linux) never get two
   // species that differ only in letter case.
@@ -1317,6 +1317,11 @@ async function createGbifProject(user, rootDir, name, sourceIds) {
       throw new Error(`None of the selected images could be copied, so nothing was created. ${reasons(copy.missing)}`);
     }
   });
+  // This flow cannot add images to an existing species, so never advise
+  // deleting it.
+  if (created.exists) {
+    return { error: `A species named "${name.trim()}" already exists. Choose a different name; images from the GBIF selection go into a new species.` };
+  }
   if (created.error) return created;
 
   const warnings = [];

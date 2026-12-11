@@ -236,7 +236,9 @@ test("createProject checks the folder, the name and the ids before creating anyt
   assert.match(plain(await main.createGbifProject(alice, root, " ", [])).error, /Please enter a species name/);
   assert.match(plain(await main.createGbifProject(alice, root, "../x", [a.id])).error, /cannot contain/);
   assert.match(plain(await main.createGbifProject(alice, root, "_gbif", [a.id])).error, /cannot start with/);
-  assert.match(plain(await main.createGbifProject(alice, root, "quercus RUBRA", [a.id])).error, /already exists/);
+  const clash = plain(await main.createGbifProject(alice, root, "quercus RUBRA", [a.id])).error;
+  assert.equal(clash, 'A species named "quercus RUBRA" already exists. Choose a different name; images from the GBIF selection go into a new species.');
+  assert.doesNotMatch(clash, /delete/i);
   for (const ids of [[], "1", [String(a.id)], [1.5]]) {
     await assert.rejects(main.createGbifProject(alice, root, "Quercus alba", ids),
       /No library images were selected|Invalid library image id/);
