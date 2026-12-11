@@ -96,3 +96,66 @@ test("matches what a transcription run would process", async () => {
   assert.equal(countPendingImages(root, "Quercus_alba"), toRun.length);
   assert.equal(toRun.length, 4);
 });
+
+// ── Images OCR found no text in ───────────────────────────────────────────────
+
+const { readNoText, markNoText, unmarkNoText, transcribeMode } = main;
+const NO_TEXT_LIST = vm.runInContext("NO_TEXT_LIST", main);
+
+test("the no-text list round trip: mark, read, unmark", () => {
+  const { dir } = makeSpecies(["a.jpg", "b.jpg"]);
+  assert.deepEqual(Array.from(readNoText(dir)), []);               // no list yet
+  markNoText(dir, "b.jpg");
+  markNoText(dir, "a.jpg");
+  markNoText(dir, "b.jpg");                                        // listed once
+  assert.deepEqual(Array.from(readNoText(dir)), ["a.jpg", "b.jpg"]);
+  assert.equal(NO_TEXT_LIST, path.join("vv_run", "ocr_no_text.json"));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, NO_TEXT_LIST), "utf-8")), { files: ["a.jpg", "b.jpg"] });
+  unmarkNoText(dir, ["a", "zzz"]);                                 // by stem, like <stem>.json
+  assert.deepEqual(Array.from(readNoText(dir)), ["b.jpg"]);
+  unmarkNoText(dir, ["b"]);
+  assert.deepEqual(Array.from(readNoText(dir)), []);
+});
+
+test("the no-text list is never counted as a specimen", () => {
+  const { dir } = makeSpecies(["a.jpg"]);
+  markNoText(dir, "a.jpg");
+  assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith(".json")), []);
+});
+
+test("images OCR found no text in are pending for Gemini but not for OCR", () => {
+  const { root, dir } = makeSpecies(["a.jpg", "b.tif", "b.jpg", "c.png", "d.jpg"], ["d"]);
+  markNoText(dir, "a.jpg");
+  markNoText(dir, "b.jpg");                                        // the JPEG copy of b.tif
+  assert.equal(countPendingImages(root, "Quercus_alba"), 3);
+  assert.equal(countPendingImages(root, "Quercus_alba", "gemini"), 3);
+  assert.equal(countPendingImages(root, "Quercus_alba", "ocr"), 1);
+  unmarkNoText(dir, ["a"]);                                        // a new copy of a.jpg was added
+  assert.equal(countPendingImages(root, "Quercus_alba", "ocr"), 2);
+});
+
+test("an unreadable no-text list counts as empty", () => {
+  const { root, dir } = makeSpecies(["a.jpg", "b.jpg"]);
+  fs.mkdirSync(path.join(dir, "vv_run"));
+  for (const content of ["{ not json", "null", "[]", '{"files":"a.jpg"}', '{"files":[1,null,{}]}']) {
+    fs.writeFileSync(path.join(dir, NO_TEXT_LIST), content);
+    assert.deepEqual(Array.from(readNoText(dir)), [], content);
+    assert.equal(countPendingImages(root, "Quercus_alba", "ocr"), 2, content);
+  }
+  fs.writeFileSync(path.join(dir, NO_TEXT_LIST), '{"files":["a.jpg",7]}');
+  assert.deepEqual(Array.from(readNoText(dir)), ["a.jpg"]);
+  markNoText(dir, "b.jpg");                                        // rewrites a clean list
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, NO_TEXT_LIST), "utf-8")), { files: ["a.jpg", "b.jpg"] });
+});
+
+test("transcription mode: gemini by default, ocr on request, anything else refused", () => {
+  assert.equal(transcribeMode(undefined), "gemini");
+  assert.equal(transcribeMode(null), "gemini");
+  assert.equal(transcribeMode({}), "gemini");
+  assert.equal(transcribeMode({ mode: undefined }), "gemini");
+  assert.equal(transcribeMode({ mode: "gemini" }), "gemini");
+  assert.equal(transcribeMode({ mode: "ocr" }), "ocr");
+  for (const bad of ["ocr", 1, { mode: "OCR" }, { mode: "tesseract" }, { mode: "" }, { mode: ["ocr"] }]) {
+    assert.equal(transcribeMode(bad), null, JSON.stringify(bad));
+  }
+});

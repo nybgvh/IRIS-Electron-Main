@@ -31,10 +31,26 @@
       "vouchervision-client.js",
       "gbif-service.js",
       "gbif-capture.js",
+      "ocr-tesseract.js",
       "vouchervision-emulator/**/*",
       "!vouchervision-emulator/smoke.js",
       "!vouchervision-emulator/README.md",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!node_modules/tesseract.js-core/*.wasm.js",
+      "!node_modules/tesseract.js-core/*-lstm.*",
+      "!node_modules/@tesseract.js-data/eng/4.0.0/**",
+      "!node_modules/tesseract.js/{dist,docs}/**",
+      "!node_modules/zlibjs/**",
+      "!node_modules/idb-keyval/**"
+    ],
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/@tesseract.js-data/eng/**",
+      "node_modules/regenerator-runtime/**",
+      "node_modules/is-url/**",
+      "node_modules/bmp-js/**",
+      "node_modules/wasm-feature-detect/**"
     ],
     "win": {
       "target": [
@@ -68,7 +84,7 @@
     }
   },
   "devDependencies": {
-    "electron": "^42.5.0",
+    "electron": "45.6.1",
     "electron-builder": "^25.1.8"
   },
   "dependencies": {

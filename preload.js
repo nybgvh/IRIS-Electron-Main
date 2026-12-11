@@ -17,13 +17,14 @@ contextBridge.exposeInMainWorld("api", {
   getLastFolder:      ()        => ipcRenderer.invoke("get-last-folder"),
   loadFolderFromDb:   (r)       => ipcRenderer.invoke("load-folder-from-db", r),
   loadOutputRoot:     ()        => ipcRenderer.invoke("load-output-root"),
-  createSpecies:      (n, imgs) => ipcRenderer.invoke("create-species", n, imgs),
+  createSpecies:      (n, imgs, o) => ipcRenderer.invoke("create-species", n, imgs, o),
   deleteSpecies:      (r, s)   => ipcRenderer.invoke("delete-species", r, s),
   readSummary:     (r, s)   => ipcRenderer.invoke("read-summary", r, s),
   resolvePics:     (r, s)   => ipcRenderer.invoke("resolve-pics", r, s),
   readSpecimens:   (r, s)   => ipcRenderer.invoke("read-specimens", r, s),
   refreshSpecies:  (r, s)   => ipcRenderer.invoke("refresh-species", r, s),
-  pendingImages:   (r, s)   => ipcRenderer.invoke("pending-images", r, s),
+  pendingImages:   (r, s, o) => ipcRenderer.invoke("pending-images", r, s, o),
+  speciesMode:     (r, s)   => ipcRenderer.invoke("species-mode", r, s),
 
   // API key & credentials
   getOutputRoot:      ()        => ipcRenderer.invoke("get-output-root"),
@@ -42,7 +43,7 @@ contextBridge.exposeInMainWorld("api", {
   copyImagesToPics:   (r,s,ps)  => ipcRenderer.invoke("copy-images-to-pics", r, s, ps),
 
   // Voucher pipeline (native JS: vouchervision-emulator by default)
-  runVoucherPipeline: (r,s)     => ipcRenderer.invoke("run-voucher-pipeline", r, s),
+  runVoucherPipeline: (r,s,o)   => ipcRenderer.invoke("run-voucher-pipeline", r, s, o),
   onVoucherEvent:     (cb)      => ipcRenderer.on("voucher-event", (_e,msg) => cb(msg)),
   offVoucherEvent:    ()        => ipcRenderer.removeAllListeners("voucher-event"),
 

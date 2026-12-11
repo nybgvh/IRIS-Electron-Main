@@ -360,9 +360,10 @@ function renderSpeciesList() {
 
     const countLine = document.createElement("div");
     countLine.className = "species-count";
+    // "records": transcribed specimen labels, or text pages in OCR mode.
     countLine.textContent = sp.specimenCount
-      ? `${sp.specimenCount} specimen${sp.specimenCount !== 1 ? "s" : ""}`
-      : "no specimens — upload images first";
+      ? `${sp.specimenCount} record${sp.specimenCount !== 1 ? "s" : ""}`
+      : "no records — upload images first";
 
     nameBlock.appendChild(nameLine);
     nameBlock.appendChild(countLine);
@@ -404,6 +405,9 @@ function updateStats() {
 }
 
 // ── Select a species ─────────────────────────────────────
+// How the species' images are transcribed (Add Images uses it), for its header.
+const MODE_LABEL = { gemini: "Herbarium specimen (Gemini)", ocr: "Textbook / document (OCR)" };
+
 async function selectSpecies(sp) {
   state.active = sp.name;
 
@@ -418,39 +422,68 @@ async function selectSpecies(sp) {
 
   els.speciesTitle.textContent = sp.displayName;
   els.speciesMeta.textContent = sp.specimenCount
-    ? `${sp.specimenCount} specimen records · ${sp.hasSummary ? "Assessment summary available" : "No summary generated yet"}`
+    ? `${sp.specimenCount} record${sp.specimenCount !== 1 ? "s" : ""} · ${sp.hasSummary ? "Assessment summary available" : "No summary generated yet"}`
     : sp.hasSummary
     ? "Assessment summary available"
     : "No summary generated yet";
+  const metaRoot = state.rootDir;
+  const modeShown = speciesModeOf(metaRoot, sp.name).then((mode) => {
+    const label = mode && ` · ${MODE_LABEL[mode]}`;
+    if (label && state.active === sp.name && state.rootDir === metaRoot && !els.speciesMeta.textContent.includes(label)) {
+      els.speciesMeta.textContent += label;
+    }
+    return mode;
+  });
 
   // Clear previous content
   els.sectionNav.innerHTML = "";
   els.summaryBody.innerHTML = "";
 
   if (!sp.hasSummary) {
-    // Still load specimens for the map, and count the images not transcribed yet.
-    const rootDir = state.rootDir;
-    const [specimens, pending] = await Promise.all([
+    // Still load specimens for the map, and count the images not transcribed
+    // yet in the species' mode.
+    const rootDir = metaRoot;
+    const [specimens, mode] = await Promise.all([
       window.api.readSpecimens(rootDir, sp.name).catch(() => []),
-      window.api.pendingImages(rootDir, sp.name).catch(() => 0),
+      modeShown,
+    ]);
+    // In OCR mode the Gemini count also takes in the images OCR found no text
+    // in: they are no longer pending for OCR, but Gemini may still read them.
+    const [pending, forGemini] = await Promise.all([
+      window.api.pendingImages(rootDir, sp.name, { mode }).catch(() => 0),
+      mode === "ocr" ? window.api.pendingImages(rootDir, sp.name, { mode: "gemini" }).catch(() => 0) : 0,
     ]);
     // Another species (or folder) was opened while these loaded.
     if (state.active !== sp.name || state.rootDir !== rootDir) return;
-    const hasPending = Number.isInteger(pending) && pending > 0;
+    const toRead = Number.isInteger(pending) && pending > 0 ? pending : 0;
+    const noText = Number.isInteger(forGemini) ? Math.max(0, forGemini - toRead) : 0;
+    const hasPending = toRead > 0 || noText > 0;
+    // The button of the species' mode is the primary one; with only no-text
+    // images left, Gemini is the only button, and it leaves the species' mode
+    // as it is: the box offered no choice.
+    const primary = toRead ? (mode || "gemini") : "gemini";
+    const runBtn = (m, label) =>
+      `<button class="${m === primary ? "cta-btn" : "btn ghost"}" data-mode="${m}" title="${toRead ? "Also used for images added to this species later" : "Only these images; the species keeps reading new images with OCR"}">${label}</button>`;
     renderMap(specimens);
     els.summaryBody.innerHTML = `
       <div class="no-summary-msg">
         <div class="icon">📄</div>
         <p>No <code>red_list_summary_rd.json</code> found for <em>${sp.displayName}</em>.</p>
         <p style="font-size:12px; margin-top:6px;">Run the assessment pipeline to generate a summary.</p>
+        ${toRead ? `
+        <p><strong>${toRead} image${toRead !== 1 ? "s" : ""}</strong> not transcribed yet.</p>` : ""}
+        ${noText ? `
+        <p>OCR found no text in <strong>${noText} image${noText !== 1 ? "s" : ""}</strong>; Gemini may still read ${noText !== 1 ? "them" : "it"}.</p>` : ""}
         ${hasPending ? `
-        <p><strong>${pending} image${pending !== 1 ? "s" : ""}</strong> not transcribed yet.</p>
-        <button class="cta-btn" id="transcribe-pending-btn">Transcribe labels (Gemini)</button>` : ""}
+        <div class="pending-actions">
+          ${runBtn("gemini", "Transcribe labels (Gemini)")}
+          ${toRead ? runBtn("ocr", "Transcribe text (OCR, offline)") : ""}
+        </div>` : ""}
+        ${toRead ? `
+        <p class="field-hint">Gemini reads herbarium labels into fields. OCR reads plain printed text such as textbook pages.</p>` : ""}
       </div>`;
-    if (hasPending) {
-      document.getElementById("transcribe-pending-btn")
-        .addEventListener("click", () => transcribePending(rootDir, sp.name));
-    }
+    els.summaryBody.querySelectorAll(".pending-actions [data-mode]").forEach(btn =>
+      btn.addEventListener("click", () => transcribePending(rootDir, sp.name, btn.dataset.mode, { keepMode: !toRead })));
     return;
   }
 
@@ -463,6 +496,7 @@ async function selectSpecies(sp) {
       window.api.readSummary(state.rootDir, sp.name),
       window.api.resolvePics(state.rootDir, sp.name),
       window.api.readSpecimens(state.rootDir, sp.name),
+      modeShown, // in the header before "Generated …"
     ]);
   } catch (err) {
     els.summaryBody.innerHTML = `<div class="no-summary-msg"><div class="icon">⚠️</div><p>IPC error: ${err.message}</p></div>`;
@@ -1344,7 +1378,7 @@ async function runPipeline(speciesName, language) {
     const sp = state.species.find(s => s.name === speciesName);
     if (sp && sp.specimenCount === 0) {
       openPipelinePanel("Error");
-      appendLog(null, "error", `No specimen records found for ${sp.displayName}. Please process images first.`);
+      appendLog(null, "error", `No records found for ${sp.displayName}. Please process images first.`);
       pipelineClose.disabled = false;
       pipelineCancelBtn.disabled = true;
       return;
@@ -1393,15 +1427,16 @@ const voucherStatus      = document.getElementById("voucher-status-text");
 const voucherCancelBtn   = document.getElementById("voucher-cancel-btn");
 const voucherThenSumBtn  = document.getElementById("voucher-then-summarize-btn");
 
-// Footer status while transcription runs: spinner + "n / m images transcribed".
+// Footer status while transcription runs: spinner + "n / m images transcribed"
+// ("read" for OCR).
 function setVoucherBusy(text) {
   voucherStatus.innerHTML = `<span class="voucher-busy"><span class="spinner"></span><span></span></span>`;
   voucherStatus.querySelector(".voucher-busy > span:last-child").textContent = text;
 }
-function setVoucherProgress(current, total) {
+function setVoucherProgress(current, total, verb = "transcribed") {
   const pct = total ? Math.round((current / total) * 100) : 0;
   voucherBar.style.width = `${Math.max(3, pct)}%`;
-  setVoucherBusy(`${current} / ${total} images transcribed`);
+  setVoucherBusy(`${current} / ${total} images ${verb}`);
 }
 function stopVoucherSpinner() {
   const spin = voucherStatus.querySelector(".voucher-busy .spinner");
@@ -1474,9 +1509,13 @@ function appendVoucherRawLog(message) {
 // When nothing at all is transcribed, the species is deleted only if
 // opts.cleanupOnFail is set (New Species, right after creating it); every other
 // caller keeps the species and its images so the user can try again. Callers
-// refresh the species with reloadSpecies() after the run.
+// refresh the species with reloadSpecies() after the run. opts.mode "ocr"
+// reads printed text with Tesseract on this computer instead of Gemini; a mode
+// given is stored for the species unless opts.keepMode is set.
 async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
-  openVoucherPanel(`Processing images — ${speciesName.replace(/_/g, " ")}`);
+  const ocr = opts.mode === "ocr";
+  const displayName = speciesName.replace(/_/g, " ");
+  openVoucherPanel(ocr ? `Reading text — ${displayName}` : `Processing images — ${displayName}`);
 
   window.api.offVoucherEvent();
   window.api.onVoucherEvent((msg) => {
@@ -1484,7 +1523,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
       case "progress":
         appendVoucherLog(msg.status, msg.message);
         if (typeof msg.total === "number") {
-          setVoucherProgress(msg.current || 0, msg.total);
+          setVoucherProgress(msg.current || 0, msg.total, ocr ? "read" : "transcribed");
         } else {
           if (msg.status === "start")      { voucherBar.style.width = "3%"; setVoucherBusy(msg.message || "Starting…"); }
           if (msg.status === "processing") voucherBar.style.width = "40%";
@@ -1501,26 +1540,29 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
         voucherClose.disabled    = false;
         voucherCancelBtn.disabled= true;
         break;
-      case "done":
+      case "done": {
         voucherBar.style.width    = "100%";
         voucherClose.disabled     = false;
         voucherCancelBtn.disabled = true;
+        // An OCR run reads text pages, not specimens.
+        const failTitle = ocr ? "Reading failed" : "Transcription failed";
+        const none      = ocr ? "No text could be read" : "No specimens were transcribed";
 
         if (msg.cleanup && !opts.cleanupOnFail) {
           // Nothing transcribed, but the species existed before this run: keep it
           // and its images. The caller's reloadSpecies() refreshes and re-selects it.
-          voucherTitle.textContent  = "Transcription failed";
-          voucherStatus.textContent = "No specimens were transcribed. The images were kept — open the species to try again.";
+          voucherTitle.textContent  = failTitle;
+          voucherStatus.textContent = `${none}. The images were kept — open the species to try again.`;
           voucherThenSumBtn.classList.add("hidden");
         } else if (msg.cleanup) {
           // Nothing transcribed in a species just created — delete it from DB and disk
-          voucherTitle.textContent  = "Transcription failed";
-          voucherStatus.textContent = "No specimens were transcribed — removing species.";
+          voucherTitle.textContent  = failTitle;
+          voucherStatus.textContent = `${none} — removing species.`;
           voucherThenSumBtn.classList.add("hidden");
           window.api.deleteSpecies(rootDir, speciesName).catch(err => ({ error: err.message })).then(res => {
             if (!res || res.error) {
               // Not deleted: keep it listed and say why.
-              voucherStatus.textContent = "No specimens were transcribed, and the species could not be removed.";
+              voucherStatus.textContent = `${none}, and the species could not be removed.`;
               appendVoucherLog("error", `Could not remove the species: ${res ? res.error : "unknown error"}`);
               return;
             }
@@ -1541,6 +1583,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
           voucherThenSumBtn.classList.remove("hidden");
         }
         break;
+      }
       case "closed":
         stopVoucherSpinner();
         if (msg.code !== 0 && voucherClose.disabled) {
@@ -1551,7 +1594,7 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
     }
   });
 
-  const result = await window.api.runVoucherPipeline(rootDir, speciesName);
+  const result = await window.api.runVoucherPipeline(rootDir, speciesName, { mode: opts.mode, keepMode: opts.keepMode === true });
   if (result && result.error) {
     appendVoucherLog("error", result.error);
     voucherClose.disabled    = false;
@@ -1578,7 +1621,8 @@ addImagesBtn.addEventListener("click", async () => {
   try {
     const res = await window.api.copyImagesToPics(rootDir, speciesName, paths);
     if (!res || res.error) { alert(`Could not add images: ${res ? res.error : "unknown error"}`); return; }
-    const run = runVoucherPipeline(rootDir, speciesName);
+    // Transcribed in the species' mode (Gemini or OCR).
+    const run = runVoucherPipeline(rootDir, speciesName, { mode: await speciesModeOf(rootDir, speciesName) });
     if (res.skipped.length) appendVoucherRawLog(`Already transcribed in this project, not re-added: ${res.skipped.join(", ")}`);
     await run;
   } finally {
@@ -1588,16 +1632,27 @@ addImagesBtn.addEventListener("click", async () => {
   await reloadSpecies(rootDir, speciesName);
 });
 
-// The species page's "N images not transcribed yet" button, and the GBIF tab's
-// "Create species project…" once the project exists: transcribes the images
-// that have no result yet. A failed run keeps the species and its images.
-async function transcribePending(rootDir, speciesName) {
+// The species' transcription mode, "gemini" or "ocr", as main resolves it (the
+// stored mode, else the engine of its newest result, else Gemini); undefined
+// when it cannot be asked, so main resolves it again when the run starts.
+async function speciesModeOf(rootDir, speciesName) {
+  const mode = await window.api.speciesMode(rootDir, speciesName).catch(() => null);
+  return mode === "gemini" || mode === "ocr" ? mode : undefined;
+}
+
+// The species page's "N images not transcribed yet" buttons (mode "gemini" or
+// "ocr", which then sticks for the species unless keepMode is set), and the
+// GBIF tab's "Create species project…" once the project exists (no mode: the
+// species' own): transcribes the images that have no result yet. A failed run
+// keeps the species and its images.
+async function transcribePending(rootDir, speciesName, mode, { keepMode = false } = {}) {
   if (createSpeciesBtn.disabled || addImagesBtn.disabled) return; // a run is already starting
   // Disabled like Add images, so signOutBlocker() also covers this run.
   addImagesBtn.disabled = true;
   generateBtn.disabled  = true;
   try {
-    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false });
+    if (!mode) mode = await speciesModeOf(rootDir, speciesName);
+    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false, mode, keepMode });
   } finally {
     addImagesBtn.disabled = false;
     generateBtn.disabled  = false;
@@ -1639,10 +1694,14 @@ const imageDropZone     = document.getElementById("image-drop-zone");
 const imageDropLabel    = document.getElementById("image-drop-label");
 const imageDropCount    = document.getElementById("image-drop-count");
 
+const transcribeModeInputs = document.querySelectorAll('input[name="transcribe-mode"]');
+
 let selectedImages = [];
 
 function openNewSpeciesModal() {
   newSpeciesNameInp.value = "";
+  // Every new species starts as a herbarium specimen (Gemini).
+  transcribeModeInputs.forEach(input => { input.checked = input.value === "gemini"; });
   newSpeciesError.classList.add("hidden");
   newSpeciesStatus.textContent = "";
   selectedImages = [];
@@ -1693,10 +1752,14 @@ createSpeciesBtn.addEventListener("click", async () => {
     return;
   }
 
+  // "ocr": printed text read by Tesseract on this computer, no Gemini key needed.
+  const checked = [...transcribeModeInputs].find(input => input.checked);
+  const mode = checked && checked.value === "ocr" ? "ocr" : "gemini";
+
   createSpeciesBtn.disabled    = true;
   newSpeciesStatus.textContent = "Creating folder and copying images…";
 
-  const result = await window.api.createSpecies(name, selectedImages);
+  const result = await window.api.createSpecies(name, selectedImages, { mode });
 
   if (result.error) {
     newSpeciesError.textContent = result.error;
@@ -1730,7 +1793,7 @@ createSpeciesBtn.addEventListener("click", async () => {
 
   // Run VoucherVision directly — images are already in pics/, no re-picking needed.
   // The species was made just now from copies, so a total failure removes it.
-  await runVoucherPipeline(result.rootDir, result.folderName, { cleanupOnFail: true });
+  await runVoucherPipeline(result.rootDir, result.folderName, { cleanupOnFail: true, mode });
 
   createSpeciesBtn.disabled = false;
   // Show the new counts and drop the "not transcribed yet" box drawn before

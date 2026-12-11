@@ -174,8 +174,10 @@ test("createProject copies the images, links the rows, clears their hidden flags
     ],
     warnings: [],
   });
-  // The species row, its pics rows and the links: three saves in all, not one per image.
-  assert.equal(saves, 3);
+  // The species row, its pics rows, its transcription mode and the links: four
+  // saves in all, not one per image. GBIF images are herbarium sheets: Gemini.
+  assert.equal(saves, 4);
+  assert.equal(db.getSpeciesMode(alice.id, root, "Quercus_alba"), "gemini");
 
   const dir = path.join(root, "Quercus_alba");
   const copies = [...rows.map(r => `GBIF_${r.gbif_id}.jpg`), `GBIF_${png.gbif_id}.png`].sort();

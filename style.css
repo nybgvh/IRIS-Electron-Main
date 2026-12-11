@@ -845,6 +845,7 @@ body {
 }
 
 .no-summary-msg .icon { font-size: 36px; opacity: 0.4; }
+.pending-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* ── Map panel ───────────────────────────────────────────── */
 #map-panel {
@@ -1110,6 +1111,9 @@ body {
 }
 #new-species-btn:hover { background: var(--accent); }
 #new-species-btn:disabled { opacity: 0.35; cursor: not-allowed; background: var(--accent-dim); }
+
+/* New Species: "Image type" (Gemini or OCR) */
+.mode-choice { display: flex; flex-direction: column; gap: 6px; }
 
 /* ── Image drop zone ─────────────────────────────────────── */
 #image-drop-zone {

@@ -124,6 +124,123 @@ function encodeJpeg({ width, height, bgra }) {
   return img.toJPEG(JPEG_QUALITY);
 }
 
+// ── EXIF orientation ──────────────────────────────────────────────────────────
+// Phone cameras store the pixels as the sensor saw them and record in the JPEG's
+// EXIF Orientation tag how to turn them for display. Chromium's <img> honors the
+// tag, but nativeImage.createFromBuffer ignores it and every nativeImage
+// re-encode drops it (checked on Electron 45), so a portrait photo would be
+// transcribed sideways. These helpers turn the pixels themselves.
+
+const EXIF_HEADER = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00]; // "Exif\0\0"
+
+// The EXIF orientation (1-8) of a JPEG: the Orientation tag in IFD0 of its first
+// APP1 "Exif" segment. Returns 1 for anything else (no tag, not a JPEG,
+// truncated or malformed data, a value out of range). Never throws.
+function readExifOrientation(buf) {
+  if (!(buf instanceof Uint8Array) || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return 1;
+  let p = 2;
+  while (p + 4 <= buf.length) {
+    if (buf[p] !== 0xff) return 1;
+    const marker = buf[p + 1];
+    if (marker === 0xff) { p++; continue; }                                     // fill byte
+    if (marker === 0xda || marker === 0xd9) return 1;                           // image data or end: no EXIF
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { p += 2; continue; } // markers without a length
+    const end = p + 2 + ((buf[p + 2] << 8) | buf[p + 3]);
+    if (end < p + 4 || end > buf.length) return 1;
+    if (marker === 0xe1 && end - p - 4 >= EXIF_HEADER.length && EXIF_HEADER.every((b, i) => buf[p + 4 + i] === b)) {
+      return tiffOrientation(buf, p + 4 + EXIF_HEADER.length, end);
+    }
+    p = end;
+  }
+  return 1;
+}
+
+// The Orientation tag of the TIFF structure in buf[start, end), either byte order.
+function tiffOrientation(buf, start, end) {
+  if (end - start < 8) return 1;
+  const le = buf[start] === 0x49 && buf[start + 1] === 0x49;                    // "II"; "MM" is big-endian
+  if (!le && !(buf[start] === 0x4d && buf[start + 1] === 0x4d)) return 1;
+  const u16 = (o) => (le ? buf[o] + buf[o + 1] * 0x100 : buf[o] * 0x100 + buf[o + 1]);
+  const u32 = (o) => (le ? u16(o) + u16(o + 2) * 0x10000 : u16(o) * 0x10000 + u16(o + 2));
+  if (u16(start + 2) !== 42) return 1;
+  const ifd = start + u32(start + 4);
+  if (ifd < start + 8 || ifd + 2 > end) return 1;
+  const count = u16(ifd);
+  for (let i = 0; i < count; i++) {
+    const entry = ifd + 2 + i * 12;
+    if (entry + 12 > end) return 1;
+    if (u16(entry) !== 0x0112) continue;
+    if (u16(entry + 2) !== 3 || u32(entry + 4) !== 1) return 1;                 // must be one SHORT
+    const value = u16(entry + 8);
+    return value >= 1 && value <= 8 ? value : 1;
+  }
+  return 1;
+}
+
+// For each orientation, where output pixel (X, Y) comes from in the stored
+// w×h bitmap: source index = base + X*dx + Y*dy. Orientations 5-8 swap the sides.
+const ORIENT_WALK = {
+  2: (w, h) => [w - 1,           -1,  w],  // mirrored left-right
+  3: (w, h) => [w * h - 1,       -1, -w],  // turned 180°
+  4: (w, h) => [(h - 1) * w,      1, -w],  // mirrored top-bottom
+  5: (w, h) => [0,                w,  1],  // mirrored along the main diagonal
+  6: (w, h) => [(h - 1) * w,     -w,  1],  // turn 90° clockwise to view
+  7: (w, h) => [w * h - 1,       -w, -1],  // mirrored along the other diagonal
+  8: (w, h) => [w - 1,            w, -1],  // turn 90° counterclockwise to view
+};
+
+// Turn a 4-bytes-per-pixel bitmap (BGRA or RGBA) stored with EXIF orientation
+// `orientation` upright. Returns { data, width, height }; for orientation 1 or
+// an unknown value that is the input itself.
+function rotateBgra(bgra, width, height, orientation) {
+  const walk = ORIENT_WALK[orientation];
+  if (!walk) return { data: bgra, width, height };
+  const n = width * height;
+  if (bgra.length !== n * 4) throw new RangeError(`bitmap is ${bgra.length} bytes, expected ${n * 4}`);
+  const src = bgra.byteOffset % 4 === 0
+    ? new Uint32Array(bgra.buffer, bgra.byteOffset, n)
+    : new Uint32Array(new Uint8Array(bgra).buffer);
+  const out = new Uint32Array(n);
+  const [base, dx, dy] = walk(width, height);
+  const [w, h] = orientation >= 5 ? [height, width] : [width, height];
+  for (let y = 0, o = 0; y < h; y++) {
+    for (let x = 0, s = base + y * dy; x < w; x++, s += dx) out[o++] = src[s];
+  }
+  return { data: Buffer.from(out.buffer), width: w, height: h };
+}
+
+// Decode PNG/JPEG bytes with nativeImage, turned upright by the JPEG's EXIF
+// orientation. Returns { image, orientation, rotated }, where rotated is false
+// when `image` keeps the stored orientation (orientation 1, or the turn
+// failed), or null when nativeImage is unavailable or cannot decode the bytes
+// (TIFF, WebP and other formats: it reads PNG/JPEG only).
+// `fit(width, height)`, if given, gets the upright size and returns the
+// upright size to scale to, { width, height }, or null to keep it. The image
+// is scaled before it is turned, so a large photo is never copied at full size.
+function uprightImage(bytes, fit) {
+  if (!nativeImage || typeof nativeImage.createFromBuffer !== "function") return null;
+  let image;
+  try { image = nativeImage.createFromBuffer(bytes); } catch (_) { return null; }
+  if (!image || image.isEmpty()) return null;
+  const orientation = readExifOrientation(bytes);
+  if (fit) {
+    const swap = orientation >= 5; // 5-8 swap the sides
+    const stored = image.getSize();
+    const target = fit(swap ? stored.height : stored.width, swap ? stored.width : stored.height);
+    if (target) {
+      image = image.resize({ width: swap ? target.height : target.width, height: swap ? target.width : target.height, quality: "best" });
+    }
+  }
+  if (orientation === 1) return { image, orientation, rotated: false };
+  try {
+    const { width, height } = image.getSize();
+    const turned = rotateBgra(image.toBitmap(), width, height, orientation);
+    const upright = nativeImage.createFromBitmap(turned.data, { width: turned.width, height: turned.height });
+    if (!upright.isEmpty()) return { image: upright, orientation, rotated: true };
+  } catch (_) { /* keep the pixels as decoded */ }
+  return { image, orientation, rotated: false };
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 // Make sure every convertible image in picsDir has a <stem>.jpg copy, then return
@@ -165,4 +282,8 @@ function preferForDisplay(current, candidate) {
   return can && !cur;
 }
 
-module.exports = { normalizePics, preferForDisplay, decodeToBgra, encodeJpeg, CONVERT_EXTS, DISPLAYABLE_EXTS, MAX_PIXELS, JPEG_QUALITY };
+module.exports = {
+  normalizePics, preferForDisplay, decodeToBgra, encodeJpeg,
+  readExifOrientation, rotateBgra, uprightImage,
+  CONVERT_EXTS, DISPLAYABLE_EXTS, MAX_PIXELS, JPEG_QUALITY,
+};
