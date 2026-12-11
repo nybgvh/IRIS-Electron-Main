@@ -844,7 +844,7 @@ body {
 }
 
 .no-summary-msg .icon { font-size: 36px; opacity: 0.4; }
-.pending-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.pending-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* ── Map panel ───────────────────────────────────────────── */
 #map-panel {
