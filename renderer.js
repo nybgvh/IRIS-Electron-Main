@@ -2827,7 +2827,7 @@ const ReferencesPage = (function () {
   function removeQuestion(row) {
     const sp = row.species || [];
     if (!sp.length) return `Remove the GBIF ${row.gbif_id} reference?` +
-      (row.file_path ? " This also deletes the downloaded image from the library folder." : "");
+      (row.file_path ? " This also deletes the downloaded image from the library folder, unless another library entry uses it." : "");
     const many = sp.length > 1;
     return `Delete the downloaded image of GBIF ${row.gbif_id} from the library folder?\n\n` +
       `The reference and its citation stay in References, because ${speciesUse(sp)} this image. ` +

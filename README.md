@@ -184,7 +184,7 @@ The **References** tab lists every GBIF library entry of the output folder, with
 - An **In: \<species\>** chip names each species project that uses the image.
 - **Copy citation** copies the citation. **View image** opens the image.
 - **Add to selection** appears on an image you removed from the selection that is not in a species project. It puts the image back in the selection.
-- **Remove**: If no species uses the image, Remove deletes the entry and its downloaded image from `_gbif`. If a species uses the image, Remove deletes only the library image. The entry and its citation stay in References, and the copy in the species folder is not touched.
+- **Remove**: If no species uses the image, Remove deletes the entry and its downloaded image from `_gbif`. The image stays when another library entry, such as another account's, uses the same file. If a species uses the image, Remove deletes only the library image. The entry and its citation stay in References, and the copy in the species folder is not touched.
 - **Export** saves all citations as plain text (`.txt`). The ▾ button next to it also offers a reference manager file (`.ris`) and a full table with all fields (`.csv`).
 
 ## Summaries and habitat inference
