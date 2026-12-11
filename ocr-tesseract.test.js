@@ -169,13 +169,19 @@ const EXCLUDED = BUILD.files.filter((f) => f.startsWith("!node_modules/")).map((
 const EXCLUDED_RE = EXCLUDED.map(globRegExp);
 const packaged = (src) => !EXCLUDED_RE.some((re) => re.test(path.relative(__dirname, src).split(path.sep).join("/")));
 
-// emptyData leaves the English data out; damagedData puts a 0-byte file in its place.
-function layoutDir({ omit = [], emptyData = false, damagedData = false } = {}) {
+// emptyData leaves the English data out; damagedData puts a 0-byte file in its
+// place. nestedCore puts tesseract.js-core inside tesseract.js's own
+// node_modules, where electron-builder packages it (it is tesseract.js's
+// dependency, not the app's).
+function layoutDir({ omit = [], emptyData = false, damagedData = false, nestedCore = false } = {}) {
   const dir = tmpDir("iris-ocr-layout-");
   for (const f of ["ocr-tesseract.js", "image-normalize.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
   for (const name of UNPACKED) {
     if (omit.includes(name)) continue;
-    const from = path.join(__dirname, "node_modules", name), to = path.join(dir, "node_modules", name);
+    const from = path.join(__dirname, "node_modules", name);
+    const to = nestedCore && name === "tesseract.js-core"
+      ? path.join(dir, "node_modules", "tesseract.js", "node_modules", name)
+      : path.join(dir, "node_modules", name);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     if (name === "@tesseract.js-data/eng" && (emptyData || damagedData)) {
       fs.mkdirSync(path.join(to, "4.0.0_best_int"), { recursive: true });
@@ -210,6 +216,20 @@ test("the package leaves out the browser cores and packages, the legacy data and
 test("the worker thread needs no package beyond those in build.asarUnpack", async () => {
   assert.ok(UNPACKED.includes("tesseract.js") && UNPACKED.includes("tesseract.js-core") && UNPACKED.includes("@tesseract.js-data/eng"));
   const engine = unpackedLayout().createOcrEngine({});
+  try {
+    assert.match((await engine.recognize(TEXT_PNG)).text, /Carissa spinarum/);
+  } finally {
+    await engine.terminate();
+  }
+});
+
+test("reads text when tesseract.js-core sits inside tesseract.js, as in a packaged app", async () => {
+  const dir = layoutDir({ nestedCore: true });
+  assert.equal(fs.existsSync(path.join(dir, "node_modules", "tesseract.js-core")), false);
+  const packagedOcr = require(path.join(dir, "ocr-tesseract.js"));
+  // realpath: the temp folder is a link on macOS, and require.resolve gives real paths.
+  assert.equal(packagedOcr.workerPaths().corePath, path.join(fs.realpathSync(dir), "node_modules", "tesseract.js", "node_modules", "tesseract.js-core"));
+  const engine = packagedOcr.createOcrEngine({});
   try {
     assert.match((await engine.recognize(TEXT_PNG)).text, /Carissa spinarum/);
   } finally {

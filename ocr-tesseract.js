@@ -41,12 +41,14 @@ function unpackedPath(p, archive = appArchive(), sep = path.sep) {
 
 // Everything the worker thread reads. corePath is passed for completeness:
 // tesseract.js 7's Node worker ignores it and requires the core from beside
-// its own (unpacked) script.
+// its own (unpacked) script. The core is tesseract.js's dependency, not the
+// app's, and electron-builder packages it inside tesseract.js's own
+// node_modules, so it is looked up from tesseract.js's folder.
 function workerPaths() {
-  const pkgDir = (name) => path.dirname(require.resolve(`${name}/package.json`));
+  const pkgDir = (name, from) => path.dirname(require.resolve(`${name}/package.json`, from ? { paths: [from] } : undefined));
   return {
     workerPath: unpackedPath(require.resolve("tesseract.js/src/worker-script/node/index.js")),
-    corePath:   unpackedPath(pkgDir("tesseract.js-core")),
+    corePath:   unpackedPath(pkgDir("tesseract.js-core", pkgDir("tesseract.js"))),
     langPath:   unpackedPath(path.join(pkgDir("@tesseract.js-data/eng"), "4.0.0_best_int")),
   };
 }
