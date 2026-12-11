@@ -1536,7 +1536,13 @@ async function runVoucherPipeline(rootDir, speciesName, opts = {}) {
         break;
       case "error":
       case "fatal":
+        // Main sends these only when the run ends without a "done" event.
         appendVoucherLog("error", msg.message);
+        stopVoucherSpinner();
+        if (voucherClose.disabled) { // not after Cancel
+          voucherTitle.textContent  = ocr ? "Could not read the text" : "Could not process the images";
+          voucherStatus.textContent = "The run stopped. See the message above.";
+        }
         voucherClose.disabled    = false;
         voucherCancelBtn.disabled= true;
         break;
