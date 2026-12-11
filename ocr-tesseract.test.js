@@ -189,7 +189,7 @@ function layoutDir({ omit = [], emptyData = false, damagedData = false } = {}) {
 }
 const unpackedLayout = (opts) => require(path.join(layoutDir(opts), "ocr-tesseract.js"));
 
-test("the package leaves out the browser cores, the legacy data and tesseract.js's bundles", () => {
+test("the package leaves out the browser cores and packages, the legacy data and tesseract.js's bundles", () => {
   const dir = layoutDir();
   const nm = (...p) => path.join(dir, "node_modules", ...p);
   const emptyOrMissing = (d) => !fs.existsSync(d) || fs.readdirSync(d).length === 0;
@@ -203,6 +203,8 @@ test("the package leaves out the browser cores, the legacy data and tesseract.js
     for (const ext of [".js", ".wasm"]) assert.ok(fs.existsSync(nm("tesseract.js-core", core + ext)), core + ext);
   }
   assert.ok(fs.existsSync(nm("@tesseract.js-data/eng", "4.0.0_best_int", "eng.traineddata.gz")));
+  // Only tesseract.js's browser worker requires these; the Node worker uses zlib.
+  for (const name of ["zlibjs", "idb-keyval"]) assert.equal(packaged(path.join(__dirname, "node_modules", name, "package.json")), false, name);
 });
 
 test("the worker thread needs no package beyond those in build.asarUnpack", async () => {
