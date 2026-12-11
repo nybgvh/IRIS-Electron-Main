@@ -60,7 +60,7 @@ IRIS reads `.env` at startup, so restart the app after changing it.
 
 ### Upgrading from the local username/password login
 
-Each Firebase account starts with its own empty species list. Species folders created under the earlier local login, or by another account, are not added to it automatically. The folders themselves stay on disk.
+Each Firebase account starts with its own empty species list. IRIS cannot add species folders created under the earlier local login, or by another account, to it; the folders themselves stay on disk. While such a folder is in the output folder, IRIS will not create a species with the same name. To use that name, move the folder out of the output folder first, then create the species again from its images; they are transcribed again.
 
 GBIF References and saved searches from the earlier login are not carried over either. The GBIF images it downloaded stay in the output root's `_gbif` folder.
 
