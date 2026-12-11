@@ -1958,7 +1958,7 @@ body.platform-mac #tabbar { padding-left: 82px; }
 .ref-citation { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
 .ref-sub { color: var(--text-muted); }
 .ref-sub .ref-link { font-size: 11px; }
-.ref-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.ref-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 124px; } /* fits "Add to selection", so every row's buttons line up */
 .ref-loading { padding: 24px; color: var(--text-muted); }
 
 .page-empty { text-align: center; padding: 64px 24px; color: var(--text-muted); }
