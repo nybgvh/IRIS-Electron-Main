@@ -7,6 +7,7 @@ const fs      = require("fs");
 
 let db     = null;
 let dbPath = null;
+let txDepth = 0; // open transaction() calls; see transaction()
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
@@ -118,8 +119,11 @@ const SCHEMA = `
 `;
 
 // ── Persist ───────────────────────────────────────────────────────────────────
+// Does nothing while a transaction() is open: it saves once after COMMIT, and
+// db.export() closes and reopens the database, which would silently roll back
+// the open transaction.
 function persist() {
-  if (!db || !dbPath) return;
+  if (!db || !dbPath || txDepth > 0) return;
   try { fs.writeFileSync(dbPath, Buffer.from(db.export())); }
   catch (err) { console.error("[DB] persist failed:", err.message); }
 }
@@ -161,6 +165,37 @@ function all(sql, p = []) {
   while (s.step()) rows.push(s.getAsObject());
   s.free();
   return rows;
+}
+
+// Runs fn() in one transaction and saves the file once, after COMMIT. If fn
+// throws, everything it wrote is rolled back, nothing is saved and the error
+// is rethrown. fn must be synchronous: an await inside it would let other IPC
+// handlers write into the open transaction. A nested call joins the outer
+// transaction through a savepoint, so its own failure undoes only its own
+// writes, and nothing is saved until the outermost call commits.
+function transaction(fn) {
+  const outer = txDepth === 0;
+  const savepoint = `iris_tx_${txDepth}`;
+  db.run(outer ? "BEGIN TRANSACTION" : `SAVEPOINT ${savepoint}`);
+  txDepth++;
+  let result;
+  try {
+    result = fn();
+    if (result && typeof result.then === "function") {
+      throw new Error("db.transaction(fn) needs a synchronous fn, but fn returned a promise; its writes were rolled back");
+    }
+    db.run(outer ? "COMMIT" : `RELEASE ${savepoint}`);
+  } catch (err) {
+    try {
+      if (outer) db.run("ROLLBACK");
+      else { db.run(`ROLLBACK TO ${savepoint}`); db.run(`RELEASE ${savepoint}`); }
+    } catch (_) { /* SQLite already ended it; keep the original error */ }
+    throw err;
+  } finally {
+    txDepth--;
+  }
+  if (outer) persist();
+  return result;
 }
 
 // ── Users ─────────────────────────────────────────────────────────────────────
@@ -419,6 +454,7 @@ module.exports = {
   upsertSpecimens, getSpecimens,
   upsertPics, getPicsMap,
   deleteSpecies, deleteSpeciesRows,
+  transaction,
   createGbifSource, findGbifByGbifId, listGbifSources, getGbifSource, removeGbifSource,
   createGbifBookmark, findGbifBookmarkByUrl, findGbifBookmarkById, listGbifBookmarks, removeGbifBookmark,
 };
