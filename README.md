@@ -129,7 +129,7 @@ Running transcription again skips images that already have a result.
 
 What happens depends on how the run started:
 
-- **New species**: If the run finishes and not one image could be transcribed (or OCR found no text in any of them), IRIS removes the new species again, with its folder. If the run cannot start at all, for example because no Gemini API key is set, the species and its images stay, and its page offers the buttons described above.
+- **New species**: If the run finishes and not one image could be transcribed (or OCR found no text in any of them), IRIS removes the new species again, with its folder. If the run cannot start, or none of the images can be prepared (no Gemini API key is set, Tesseract cannot start, or no file could be converted), the species and its images stay, and its page offers the buttons described above.
 - **Add Images to Project**: The species, its images and its earlier records are kept. Images without a result stay in `pics/`. The next run tries them again, except images in which OCR found no text (see above).
 - **The buttons on the species page, and GBIF species projects**: The species and its images are always kept. Open the species to try again.
 
