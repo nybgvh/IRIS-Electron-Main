@@ -428,15 +428,20 @@ async function selectSpecies(sp) {
   els.summaryBody.innerHTML = "";
 
   if (!sp.hasSummary) {
-    // Still load specimens for the map, and count the images not transcribed yet.
+    // Still load specimens for the map, and count the images not transcribed
+    // yet in the species' mode.
     const rootDir = state.rootDir;
-    const [specimens, pending] = await Promise.all([
+    const [specimens, mode] = await Promise.all([
       window.api.readSpecimens(rootDir, sp.name).catch(() => []),
-      window.api.pendingImages(rootDir, sp.name).catch(() => 0),
+      speciesModeOf(rootDir, sp.name),
     ]);
+    const pending = await window.api.pendingImages(rootDir, sp.name, { mode }).catch(() => 0);
     // Another species (or folder) was opened while these loaded.
     if (state.active !== sp.name || state.rootDir !== rootDir) return;
     const hasPending = Number.isInteger(pending) && pending > 0;
+    // The button of the species' mode is the primary one.
+    const runBtn = (m, label) =>
+      `<button class="${m === (mode || "gemini") ? "cta-btn" : "btn ghost"}" data-mode="${m}">${label}</button>`;
     renderMap(specimens);
     els.summaryBody.innerHTML = `
       <div class="no-summary-msg">
@@ -445,12 +450,13 @@ async function selectSpecies(sp) {
         <p style="font-size:12px; margin-top:6px;">Run the assessment pipeline to generate a summary.</p>
         ${hasPending ? `
         <p><strong>${pending} image${pending !== 1 ? "s" : ""}</strong> not transcribed yet.</p>
-        <button class="cta-btn" id="transcribe-pending-btn">Transcribe labels (Gemini)</button>` : ""}
+        <div class="pending-actions">
+          ${runBtn("gemini", "Transcribe labels (Gemini)")}
+          ${runBtn("ocr", "Transcribe text (OCR, offline)")}
+        </div>` : ""}
       </div>`;
-    if (hasPending) {
-      document.getElementById("transcribe-pending-btn")
-        .addEventListener("click", () => transcribePending(rootDir, sp.name));
-    }
+    els.summaryBody.querySelectorAll(".pending-actions [data-mode]").forEach(btn =>
+      btn.addEventListener("click", () => transcribePending(rootDir, sp.name, btn.dataset.mode)));
     return;
   }
 
@@ -1605,7 +1611,8 @@ addImagesBtn.addEventListener("click", async () => {
   try {
     const res = await window.api.copyImagesToPics(rootDir, speciesName, paths);
     if (!res || res.error) { alert(`Could not add images: ${res ? res.error : "unknown error"}`); return; }
-    const run = runVoucherPipeline(rootDir, speciesName);
+    // Transcribed in the species' mode (Gemini or OCR).
+    const run = runVoucherPipeline(rootDir, speciesName, { mode: await speciesModeOf(rootDir, speciesName) });
     if (res.skipped.length) appendVoucherRawLog(`Already transcribed in this project, not re-added: ${res.skipped.join(", ")}`);
     await run;
   } finally {
@@ -1615,16 +1622,27 @@ addImagesBtn.addEventListener("click", async () => {
   await reloadSpecies(rootDir, speciesName);
 });
 
-// The species page's "N images not transcribed yet" button, and the GBIF tab's
-// "Create species project…" once the project exists: transcribes the images
-// that have no result yet. A failed run keeps the species and its images.
-async function transcribePending(rootDir, speciesName) {
+// The species' transcription mode, "gemini" or "ocr", as main resolves it (the
+// stored mode, else the engine of its newest result, else Gemini); undefined
+// when it cannot be asked, so main resolves it again when the run starts.
+async function speciesModeOf(rootDir, speciesName) {
+  const mode = await window.api.speciesMode(rootDir, speciesName).catch(() => null);
+  return mode === "gemini" || mode === "ocr" ? mode : undefined;
+}
+
+// The species page's "N images not transcribed yet" buttons (mode "gemini" or
+// "ocr", which then sticks for the species), and the GBIF tab's "Create
+// species project…" once the project exists (no mode: the species' own):
+// transcribes the images that have no result yet. A failed run keeps the
+// species and its images.
+async function transcribePending(rootDir, speciesName, mode) {
   if (createSpeciesBtn.disabled || addImagesBtn.disabled) return; // a run is already starting
   // Disabled like Add images, so signOutBlocker() also covers this run.
   addImagesBtn.disabled = true;
   generateBtn.disabled  = true;
   try {
-    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false });
+    if (!mode) mode = await speciesModeOf(rootDir, speciesName);
+    await runVoucherPipeline(rootDir, speciesName, { cleanupOnFail: false, mode });
   } finally {
     addImagesBtn.disabled = false;
     generateBtn.disabled  = false;
@@ -1666,10 +1684,14 @@ const imageDropZone     = document.getElementById("image-drop-zone");
 const imageDropLabel    = document.getElementById("image-drop-label");
 const imageDropCount    = document.getElementById("image-drop-count");
 
+const transcribeModeInputs = document.querySelectorAll('input[name="transcribe-mode"]');
+
 let selectedImages = [];
 
 function openNewSpeciesModal() {
   newSpeciesNameInp.value = "";
+  // Every new species starts as a herbarium specimen (Gemini).
+  transcribeModeInputs.forEach(input => { input.checked = input.value === "gemini"; });
   newSpeciesError.classList.add("hidden");
   newSpeciesStatus.textContent = "";
   selectedImages = [];
@@ -1720,10 +1742,14 @@ createSpeciesBtn.addEventListener("click", async () => {
     return;
   }
 
+  // "ocr": printed text read by Tesseract on this computer, no Gemini key needed.
+  const checked = [...transcribeModeInputs].find(input => input.checked);
+  const mode = checked && checked.value === "ocr" ? "ocr" : "gemini";
+
   createSpeciesBtn.disabled    = true;
   newSpeciesStatus.textContent = "Creating folder and copying images…";
 
-  const result = await window.api.createSpecies(name, selectedImages);
+  const result = await window.api.createSpecies(name, selectedImages, { mode });
 
   if (result.error) {
     newSpeciesError.textContent = result.error;
@@ -1757,7 +1783,7 @@ createSpeciesBtn.addEventListener("click", async () => {
 
   // Run VoucherVision directly — images are already in pics/, no re-picking needed.
   // The species was made just now from copies, so a total failure removes it.
-  await runVoucherPipeline(result.rootDir, result.folderName, { cleanupOnFail: true });
+  await runVoucherPipeline(result.rootDir, result.folderName, { cleanupOnFail: true, mode });
 
   createSpeciesBtn.disabled = false;
   // Show the new counts and drop the "not transcribed yet" box drawn before
