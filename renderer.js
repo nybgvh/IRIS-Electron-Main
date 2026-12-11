@@ -1913,10 +1913,17 @@ const GbifPage = (function () {
     });
   })()`;
 
+  const MAX_THUMBS = 200;       // thumbnails drawn in the selection tray
+  const MAX_IDS_PER_CALL = 5000; // library rows per gbif.setHidden request
+
   const g = {
     container: null, view: null, mounted: false, busy: false,
     currentId: null, onSearch: false, bookmarks: [], menuOpen: false,
     bulk: { running: false, cancel: false }, prompting: false,
+    // The selection: library rows of state.rootDir that are in no species
+    // project and were not removed from it. `seq` drops stale loads; `hiding`
+    // holds rows whose removal is still being saved.
+    tray: { rows: [], seq: 0, hiding: new Set() },
   };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -1984,6 +1991,9 @@ const GbifPage = (function () {
         : g.onSearch ? "Import images from this search (all up to 500, or a random subset)"
         : "Open a GBIF search (gallery) first.";
     }
+    const n = g.tray.rows.length;
+    const clear = c.querySelector("#gbif-tray-clear");
+    if (clear) clear.disabled = !n;
   }
 
   function onNav(url) {
@@ -2076,6 +2086,7 @@ const GbifPage = (function () {
       const row = await window.api.gbif.saveImport(state.rootDir, id, dataUrl);
       const name = row.scientific_name || meta.scientific_name || "specimen";
       toast(`Added GBIF ${id} — ${name} — to the library.`);
+      loadTray();
     } catch (err) {
       toast(err.message || "Import failed.", "error");
     } finally {
@@ -2231,6 +2242,7 @@ const GbifPage = (function () {
       `${skip ? `, ${skip} skipped` : ""}${fail ? `, ${fail} failed` : ""}.`,
       (fail && !ok) ? "error" : undefined
     );
+    loadTray();
   }
 
   function showBulk() {
@@ -2257,6 +2269,69 @@ const GbifPage = (function () {
     if (sub) sub.textContent =
       `${tally.ok} added${tally.skip ? `, ${tally.skip} skipped` : ""}` +
       `${tally.fail ? `, ${tally.fail} failed` : ""} · up to ${Math.min(BULK_CONCURRENCY, total)} at once`;
+  }
+
+  // --- selection tray: library images not yet in a species project --------
+  // Removing an image from the selection only marks its library row hidden
+  // (gbif.setHidden). Nothing is deleted: the image and its citation stay in
+  // References.
+  async function loadTray() {
+    const root = state.rootDir;
+    const seq = ++g.tray.seq;
+    let rows = [];
+    if (root) {
+      try { rows = await window.api.gbif.list(root); }
+      catch (err) {
+        // Silent after sign-out or a folder change (reset() or a newer load).
+        if (seq === g.tray.seq && state.rootDir === root) toast(`Could not load the GBIF selection: ${err.message}`, "error");
+        rows = [];
+      }
+    }
+    if (seq !== g.tray.seq || state.rootDir !== root) return;
+    g.tray.rows = rows.filter(row => row.file_path && !row.hidden
+      && !(row.species || []).length && !g.tray.hiding.has(row.id));
+    renderTray();
+  }
+
+  function renderTray() {
+    const c = g.container;
+    if (!c) return;
+    const rows = g.tray.rows;
+    c.querySelector("#gbif-tray").hidden = !rows.length;
+    c.querySelector("#gbif-tray-count").textContent = `${rows.length} selected`;
+    const tip = "Remove from the selection. The image stays in References, where you can add it back or delete it.";
+    c.querySelector("#gbif-strip").innerHTML = rows.slice(0, MAX_THUMBS).map(row => `
+      <div class="gbif-thumb" title="${esc(`${row.scientific_name ? row.scientific_name + " — " : ""}GBIF ${row.gbif_id}`)}">
+        <img src="${esc(fileUri(row.file_path))}" alt="" loading="lazy" />
+        <button class="gbif-thumb-del" data-tray-remove="${row.id}" title="${tip}" aria-label="Remove GBIF ${esc(row.gbif_id)} from the selection">×</button>
+      </div>`).join("")
+      + (rows.length > MAX_THUMBS ? `<div class="gbif-more mono small">+${rows.length - MAX_THUMBS} more</div>` : "");
+    updateActionButtons();
+  }
+
+  async function hideFromTray(ids) {
+    const root = state.rootDir;
+    if (!root || !ids.length) return;
+    ids.forEach(id => g.tray.hiding.add(id));
+    g.tray.rows = g.tray.rows.filter(row => !g.tray.hiding.has(row.id));
+    renderTray();
+    try {
+      for (let i = 0; i < ids.length; i += MAX_IDS_PER_CALL) {
+        await window.api.gbif.setHidden(root, ids.slice(i, i + MAX_IDS_PER_CALL), true);
+      }
+    } catch (err) {
+      if (state.rootDir === root) toast(`Could not change the selection: ${err.message}`, "error");
+    } finally {
+      ids.forEach(id => g.tray.hiding.delete(id));
+    }
+    await loadTray(); // also brings back rows whose removal failed
+  }
+
+  function clearTray() {
+    const n = g.tray.rows.length;
+    if (!n) return;
+    if (!confirm(`Remove all ${n} image${n === 1 ? "" : "s"} from the selection? They stay in References, where you can add them back or delete them.`)) return;
+    hideFromTray(g.tray.rows.map(row => row.id));
   }
 
   // --- bookmarks (saved GBIF searches) -------------------------------------
@@ -2336,6 +2411,18 @@ const GbifPage = (function () {
     c.querySelector("#gbif-bm-add").addEventListener("click", bookmarkCurrent);
     c.querySelector("#gbif-bm-toggle").addEventListener("click", () => toggleMenu());
 
+    const strip = c.querySelector("#gbif-strip");
+    strip.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-tray-remove]");
+      if (b) hideFromTray([Number(b.dataset.trayRemove)]);
+    });
+    // A thumbnail whose file is gone shows a plain placeholder. Inline onerror
+    // handlers are blocked by the page CSP, and error events do not bubble.
+    strip.addEventListener("error", (e) => {
+      if (e.target.tagName === "IMG") e.target.parentElement.classList.add("img-error");
+    }, true);
+    c.querySelector("#gbif-tray-clear").addEventListener("click", clearTray);
+
     const url = c.querySelector("#gbif-url");
     url.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
@@ -2390,6 +2477,16 @@ const GbifPage = (function () {
           <div class="gbif-progress-sub mono small" id="gbif-progress-sub"></div>
         </div>
       </div>
+      <div class="gbif-tray" id="gbif-tray" hidden>
+        <div class="gbif-tray-head">
+          <span class="page-label">Selection</span>
+          <span class="mono small" id="gbif-tray-count">0 selected</span>
+          <span class="page-meta">Library images not yet in a species project</span>
+          <div class="spacer"></div>
+          <button class="btn ghost sm" id="gbif-tray-clear" title="Remove all images from the selection. They stay in References.">Clear</button>
+        </div>
+        <div class="gbif-strip" id="gbif-strip"></div>
+      </div>
     `;
     wire();
     g.mounted = true;
@@ -2403,8 +2500,15 @@ const GbifPage = (function () {
 
   // Shown on tab activation: mount once, then refresh per-root state.
   function show() { mount(); refresh(); }
-  function refresh() { if (!g.mounted) return; onNav(viewURL()); loadBookmarks(); }
-  function reset() { /* nothing to tear down; webview persists across sessions */ }
+  function refresh() { if (!g.mounted) return; onNav(viewURL()); loadBookmarks(); loadTray(); }
+  // Sign-out: drop the previous account's selection and its thumbnails. The
+  // webview persists across sessions.
+  function reset() {
+    g.tray.seq++; // a load still in flight is ignored
+    g.tray.rows = [];
+    g.tray.hiding.clear();
+    renderTray();
+  }
 
   return {
     show, refresh, reset,

@@ -1868,6 +1868,21 @@ body.platform-mac #tabbar { padding-left: 82px; }
 .gbif-progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 160ms ease; }
 .gbif-progress-sub { margin-top: 6px; color: var(--text-muted); }
 
+/* Selection tray: its own row below the browser, so it never covers the webview */
+.gbif-tray { border-top: 1px solid var(--border); background: var(--bg-mid); padding: 10px 16px; }
+.gbif-tray-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.gbif-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.gbif-thumb { position: relative; flex: 0 0 64px; height: 64px; border: 1px solid var(--border-mid); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-deep); }
+.gbif-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.gbif-thumb.img-error img { display: none; }
+.gbif-thumb-del {
+  position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; padding: 0;
+  border: 1px solid var(--border-mid); border-radius: 50%; background: var(--bg-panel);
+  color: var(--text-secondary); font-size: 12px; line-height: 13px; cursor: pointer;
+}
+.gbif-thumb-del:hover { color: #b06868; border-color: #b06868; }
+.gbif-more { flex: 0 0 auto; align-self: center; padding: 0 6px; color: var(--text-muted); }
+
 /* ── Import modal (built into #modal-root) ────────────────── */
 .gbif-modal-backdrop { display: flex; align-items: center; justify-content: center; z-index: 1000; }
 .modal-card {
