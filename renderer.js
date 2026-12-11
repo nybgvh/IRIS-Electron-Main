@@ -2457,7 +2457,10 @@ const GbifPage = (function () {
     createBtn.addEventListener("click", submit);
     cancelBtn.addEventListener("click", () => { if (!running) close(); });
     const bd = q("[data-backdrop]");
-    bd.addEventListener("click", (e) => { if (e.target === bd && !running) close(); });
+    // The second click of a double click on "Create species project…" lands
+    // on the backdrop, so clicks right after opening do not close the dialog.
+    const openedAt = performance.now();
+    bd.addEventListener("click", (e) => { if (e.target === bd && !running && performance.now() - openedAt > 400) close(); });
     document.addEventListener("keydown", onKey);
     updateActionButtons();
     setTimeout(() => { input.focus(); input.select(); }, 50);
