@@ -2990,12 +2990,19 @@ const ReferencesPage = (function () {
         if (await load()) render();
         if (GbifPage.isMounted()) GbifPage.refresh();
         const why = res && (res.species || []).length ? `, because ${speciesUse(res.species)} this image` : "";
-        const locked = res && res.fileKept === "in-use"
-          ? `the image file could not be deleted (${res.code}). Close any program that uses it, then delete ${res.file} yourself.`
-          : "";
-        toast(locked
-          ? (res.kept ? `Removed from your library, but ${locked} The citation stays in References${why}.` : `Reference removed, but ${locked}`)
-          : res && res.kept
+        if (res && res.fileKept === "in-use") {
+          // An alert, as for the files a species delete leaves behind, so the
+          // path stays on screen. Only EBUSY means another program holds the
+          // file; EACCES, EPERM and EROFS also come from permissions, a locked
+          // file or a read-only drive.
+          const advice = res.code === "EBUSY"
+            ? "Close any program that uses it, then delete it yourself"
+            : "It may be open in another program, locked, or in a folder or drive that cannot be changed. Once that is fixed, you can delete it yourself";
+          alert(`${res.kept ? "Removed from your library" : "Reference removed"}, but the image file could not be deleted (${res.code}). ${advice}:\n${res.file}`
+            + (res.kept ? `\n\nThe citation stays in References${why}.` : ""));
+          return;
+        }
+        toast(res && res.kept
           ? (res.fileKept === "shared"
             ? `Removed from your library. The image file stays in the library folder because another library entry uses it, and the citation stays in References${why}.`
             : res.fileKept
