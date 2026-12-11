@@ -2400,7 +2400,7 @@ const GbifPage = (function () {
     const rows = g.tray.rows.slice();
     if (!root || !rows.length || g.busy || g.bulk.running || g.prompting) return;
     const n = rows.length;
-    const ids = rows.map(row => row.id);
+    let ids = rows.map(row => row.id);
     g.prompting = true;
     const rootEl = modalRoot();
     rootEl.innerHTML = `
@@ -2412,7 +2412,7 @@ const GbifPage = (function () {
               Consider removing some images from the selection first.</p>` : ""}
             <label class="field-label" for="gbif-project-name">Species name</label>
             <input class="input" id="gbif-project-name" type="text" autocomplete="off" placeholder="e.g. Carissa spinarum" value="${esc(suggestName(rows))}" />
-            <p>${n} GBIF image(s) from your library will be copied into the new project. Label transcription with Gemini starts automatically.</p>
+            <p id="gbif-project-count">${n} GBIF image(s) from your library will be copied into the new project. Label transcription with Gemini starts automatically.</p>
             <div class="gbif-modal-error" id="gbif-project-error" hidden></div>
           </div>
           <div class="modal-actions">
@@ -2453,9 +2453,17 @@ const GbifPage = (function () {
       try {
         res = await window.api.gbif.createProject(root, name, ids);
       } catch (err) {
+        const msg = err.message || "The species project could not be created.";
+        showError(msg);
+        // The tray behind drops rows whose files are gone or that Create left
+        // out for their bytes. The dialog follows it (only ever dropping rows)
+        // and stays busy meanwhile, so it cannot be sent twice.
+        try { await loadTray(); } catch (_) { /* the tray keeps its rows */ }
         setRunning(false);
-        showError(err.message || "The species project could not be created.");
-        loadTray(); // drops rows whose files are gone; Create follows the reloaded rows
+        const still = new Set(g.tray.rows.map(row => row.id));
+        ids = ids.filter(id => still.has(id));
+        if (!ids.length) { close(); toast(msg, "error"); return; }
+        q("#gbif-project-count").textContent = `${ids.length} GBIF image(s) from your library will be copied into the new project. Label transcription with Gemini starts automatically.`;
         input.focus();
         return;
       }
