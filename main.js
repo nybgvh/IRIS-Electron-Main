@@ -622,7 +622,9 @@ function storeSpeciesMode(user, rootDir, speciesName, mode) {
 // a specimen), matched by stem like <stem>.json. For OCR it is then no longer
 // pending: OCR runs skip it and the OCR-mode count leaves it out. A Gemini run
 // still tries it, as Gemini may read what Tesseract cannot. Adding an image
-// with the same name again takes it off the list, so the new copy is read.
+// with the same name again takes it off the list, so it is read again. A
+// TIFF, BMP, HEIC/HEIF or JPEG 2000 image is then read from the .jpg copy
+// already in pics/, which normalizePics does not make again.
 const NO_TEXT_LIST = path.join("vv_run", "ocr_no_text.json");
 const stemOf = f => path.basename(f, path.extname(f));
 
@@ -1220,7 +1222,8 @@ handleApp("copy-images-to-pics", async (_e, rootDir, speciesName, imagePaths) =>
       fs.copyFileSync(src, path.join(picsDir, name));
       copied.push(name);
     }
-    // A new copy of an image OCR found no text in gets read again.
+    // An image OCR found no text in gets read again (a converted format from
+    // its existing .jpg copy, see NO_TEXT_LIST).
     if (copied.length) { try { unmarkNoText(speciesDir, copied.map(stemOf)); } catch (_) {} }
     return { ok: true, copied, skipped };
   } catch (err) {

@@ -113,13 +113,13 @@ While a species has no summary and some of its images have no result yet, its pa
 
 The button for the species' current image type is highlighted. The one you click becomes the species' image type, and **Add Images to Project** uses it from then on.
 
-If OCR found no text in some images (a blank page, the back of a sheet), the page says so and offers **Transcribe labels (Gemini)** for them, because Gemini may still read them. When only such images are left, that button does not change the species' image type. OCR skips these images on later runs. If you add an image with the same file name again, OCR reads the new copy.
+If OCR found no text in some images (a blank page, the back of a sheet), the page says so and offers **Transcribe labels (Gemini)** for them, because Gemini may still read them. When only such images are left, that button does not change the species' image type. OCR skips these images on later runs. If you add a JPEG, PNG or WebP image with the same file name again, OCR reads the new copy. A TIFF, BMP, HEIC/HEIF or JPEG 2000 image is read from its `.jpg` copy in `pics/`. Delete that copy first, so the new file is converted again.
 
 ## Images
 
 You can pick JPEG (`.jpg`, `.jpeg`, `.jfif`), PNG, WebP, TIFF (`.tif`, `.tiff`), BMP, HEIC/HEIF and JPEG 2000 (`.jp2`) images. IRIS copies them into the species' `pics/` folder.
 
-When transcription runs, each TIFF, BMP, HEIC/HEIF and JPEG 2000 image gets a `.jpg` copy in `pics/`. The original is kept. The copy is at most about 16 megapixels. Transcription reads the copy, and IRIS shows the copy where it cannot display the original. For a TIFF with several pages, the largest page is used.
+When transcription runs, each TIFF, BMP, HEIC/HEIF and JPEG 2000 image gets a `.jpg` copy in `pics/`. The original is kept. The copy is at most about 16 megapixels. Transcription reads the copy, and IRIS shows the copy where it cannot display the original. For a TIFF with several pages, the largest page is used. A copy that is already in `pics/` is not made again. If you add a new version of the original with the same name, delete its copy first.
 
 Phone cameras often store a photo sideways and record which way is up in the JPEG's EXIF orientation tag. Before IRIS reads a JPEG photo, it turns the photo upright from that tag. The file in `pics/` is not changed.
 
