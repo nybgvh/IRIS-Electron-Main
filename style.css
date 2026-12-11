@@ -1113,8 +1113,6 @@ body {
 
 /* New Species: "Image type" (Gemini or OCR) */
 .mode-choice { display: flex; flex-direction: column; gap: 6px; }
-.mode-choice label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
-.mode-choice input { accent-color: var(--accent); margin: 0; }
 
 /* ── Image drop zone ─────────────────────────────────────── */
 #image-drop-zone {
