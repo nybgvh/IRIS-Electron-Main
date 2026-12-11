@@ -360,9 +360,10 @@ function renderSpeciesList() {
 
     const countLine = document.createElement("div");
     countLine.className = "species-count";
+    // "records": transcribed specimen labels, or text pages in OCR mode.
     countLine.textContent = sp.specimenCount
-      ? `${sp.specimenCount} specimen${sp.specimenCount !== 1 ? "s" : ""}`
-      : "no specimens — upload images first";
+      ? `${sp.specimenCount} record${sp.specimenCount !== 1 ? "s" : ""}`
+      : "no records — upload images first";
 
     nameBlock.appendChild(nameLine);
     nameBlock.appendChild(countLine);
@@ -418,7 +419,7 @@ async function selectSpecies(sp) {
 
   els.speciesTitle.textContent = sp.displayName;
   els.speciesMeta.textContent = sp.specimenCount
-    ? `${sp.specimenCount} specimen records · ${sp.hasSummary ? "Assessment summary available" : "No summary generated yet"}`
+    ? `${sp.specimenCount} record${sp.specimenCount !== 1 ? "s" : ""} · ${sp.hasSummary ? "Assessment summary available" : "No summary generated yet"}`
     : sp.hasSummary
     ? "Assessment summary available"
     : "No summary generated yet";
@@ -1373,7 +1374,7 @@ async function runPipeline(speciesName, language) {
     const sp = state.species.find(s => s.name === speciesName);
     if (sp && sp.specimenCount === 0) {
       openPipelinePanel("Error");
-      appendLog(null, "error", `No specimen records found for ${sp.displayName}. Please process images first.`);
+      appendLog(null, "error", `No records found for ${sp.displayName}. Please process images first.`);
       pipelineClose.disabled = false;
       pipelineCancelBtn.disabled = true;
       return;
