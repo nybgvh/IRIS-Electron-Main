@@ -2686,6 +2686,11 @@ const ReferencesPage = (function () {
     }[c]));
   }
   function fmtDate(s) { return s ? String(s).replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", " UTC") : "—"; }
+  // The display name of species folder `name`.
+  function speciesLabel(name) {
+    const sp = state.species.find(s => s.name === name);
+    return sp ? sp.displayName : String(name).replace(/_/g, " ");
+  }
 
   // Loads the rows of state.rootDir. Returns false, leaving r.rows alone, when
   // a newer load, a folder change or a sign-out (reset) came in meanwhile.
@@ -2763,6 +2768,7 @@ const ReferencesPage = (function () {
             <span class="ref-id mono">GBIF ID ${esc(row.gbif_id)}</span>
             ${row.scientific_name ? `<span class="ref-sci">${esc(row.scientific_name)}</span>` : ""}
             ${row.country ? `<span class="ref-meta">· ${esc(row.country)}</span>` : ""}
+            ${(row.species || []).map(n => `<span class="ref-species" title="Its image was copied into this species project">In: ${esc(speciesLabel(n))}</span>`).join("")}
           </div>
           ${row.occurrence_url ? `<div class="ref-url">
             <a href="${esc(row.occurrence_url)}" target="_blank" rel="noopener noreferrer" class="ref-link">${esc(row.occurrence_url)}</a>
@@ -2772,6 +2778,7 @@ const ReferencesPage = (function () {
             imported ${esc(fmtDate(row.created_at))}
             ${row.dataset_doi ? ` · dataset ${esc(row.dataset_doi)}` : ""}
             ${row.image_url ? ` · <a href="${esc(row.image_url)}" target="_blank" rel="noopener noreferrer" class="ref-link">image source</a>` : ""}
+            ${row.file_path ? "" : " · library image removed"}
           </div>
         </div>
         <div class="ref-actions">
