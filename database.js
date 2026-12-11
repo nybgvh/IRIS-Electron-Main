@@ -300,21 +300,23 @@ function getSummary(userId, speciesName, rootDir) {
 
 // ── Specimens ─────────────────────────────────────────────────────────────────
 function upsertSpecimens(speciesId, specimens) {
-  run("DELETE FROM specimens WHERE species_id=?", [speciesId]);
-  for (const s of specimens) {
-    run(`INSERT INTO specimens (
-      species_id,source_image,filename,scientific_name,country,state_province,
-      locality,habitat,specimen_description,min_elevation,max_elevation,
-      collection_date,decimal_latitude,decimal_longitude,gps_confidence,
-      additional_text,ocr_text
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
-      speciesId, s.source_image, s.filename, s.scientific_name, s.country,
-      s.state_province, s.locality, s.habitat, s.specimen_description,
-      s.min_elevation, s.max_elevation, s.collection_date,
-      s.decimal_latitude, s.decimal_longitude, s.gps_confidence,
-      s.additional_text, s.ocr_text,
-    ]);
-  }
+  transaction(() => {
+    run("DELETE FROM specimens WHERE species_id=?", [speciesId]);
+    for (const s of specimens) {
+      run(`INSERT INTO specimens (
+        species_id,source_image,filename,scientific_name,country,state_province,
+        locality,habitat,specimen_description,min_elevation,max_elevation,
+        collection_date,decimal_latitude,decimal_longitude,gps_confidence,
+        additional_text,ocr_text
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+        speciesId, s.source_image, s.filename, s.scientific_name, s.country,
+        s.state_province, s.locality, s.habitat, s.specimen_description,
+        s.min_elevation, s.max_elevation, s.collection_date,
+        s.decimal_latitude, s.decimal_longitude, s.gps_confidence,
+        s.additional_text, s.ocr_text,
+      ]);
+    }
+  });
 }
 
 function getSpecimens(speciesId) {
@@ -323,11 +325,13 @@ function getSpecimens(speciesId) {
 
 // ── Pics ──────────────────────────────────────────────────────────────────────
 function upsertPics(speciesId, picsMap) {
-  run("DELETE FROM pics WHERE species_id=?", [speciesId]);
-  for (const [stem, filePath] of Object.entries(picsMap)) {
-    run("INSERT OR REPLACE INTO pics (species_id,stem,file_path) VALUES (?,?,?)",
-      [speciesId, stem, filePath]);
-  }
+  transaction(() => {
+    run("DELETE FROM pics WHERE species_id=?", [speciesId]);
+    for (const [stem, filePath] of Object.entries(picsMap)) {
+      run("INSERT OR REPLACE INTO pics (species_id,stem,file_path) VALUES (?,?,?)",
+        [speciesId, stem, filePath]);
+    }
+  });
 }
 
 function getPicsMap(speciesId) {

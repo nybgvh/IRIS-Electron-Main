@@ -141,3 +141,40 @@ test("outside a transaction every write still saves at once", () => withDb(async
   assert.equal(again.listGbifBookmarks(1, "/r").length, 1);
   assert.ok(again.getSpeciesByName(1, "Quercus_alba", "/r"));
 }));
+
+const FIELDS = ["scientific_name", "country", "state_province", "locality", "habitat", "specimen_description",
+  "min_elevation", "max_elevation", "collection_date", "decimal_latitude", "decimal_longitude",
+  "gps_confidence", "additional_text", "ocr_text"];
+const specimen = stem => ({ source_image: stem, filename: `${stem}.json`, ...Object.fromEntries(FIELDS.map(f => [f, null])) });
+
+test("upsertSpecimens and upsertPics save once per call and replace the rows", () => withDb(async (db, dir, file) => {
+  const row = db.upsertSpecies(species("Quercus_alba"));
+  const stems = Array.from({ length: 25 }, (_, i) => `img${i}`);
+  const pics = Object.fromEntries(stems.map(s => [s, `/r/Quercus_alba/pics/${s}.jpg`]));
+  assert.equal(countSaves(file, () => db.upsertSpecimens(row.id, stems.map(specimen))), 1);
+  assert.equal(countSaves(file, () => db.upsertPics(row.id, pics)), 1);
+  assert.equal(countSaves(file, () => db.upsertSpecimens(row.id, [specimen("img3"), specimen("new")])), 1);
+  assert.equal(countSaves(file, () => db.upsertPics(row.id, { img3: pics.img3, new: "/r/Quercus_alba/pics/new.jpg" })), 1);
+  for (const d of [db, await openDb(dir)]) {
+    assert.deepEqual(d.getSpecimens(row.id).map(s => s.source_image).sort(), ["img3", "new"]);
+    assert.deepEqual(d.getPicsMap(row.id), { img3: pics.img3, new: "/r/Quercus_alba/pics/new.jpg" });
+  }
+  assert.equal(countSaves(file, () => { db.upsertSpecimens(row.id, []); db.upsertPics(row.id, {}); }), 2);
+  assert.deepEqual(db.getSpecimens(row.id), []);
+  assert.deepEqual(db.getPicsMap(row.id), {});
+}));
+
+test("a failed upsertSpecimens or upsertPics keeps the previous rows", () => withDb(async (db, dir, file) => {
+  const row = db.upsertSpecies(species("Quercus_alba"));
+  db.upsertSpecimens(row.id, [specimen("a")]);
+  db.upsertPics(row.id, { a: "/r/Quercus_alba/pics/a.jpg" });
+  const saves = countSaves(file, () => {
+    assert.throws(() => db.upsertSpecimens(row.id, [specimen("b"), null]));
+    assert.throws(() => db.upsertPics(row.id, { b: "/r/Quercus_alba/pics/b.jpg", c: {} }));
+  });
+  assert.equal(saves, 0);
+  for (const d of [db, await openDb(dir)]) {
+    assert.deepEqual(d.getSpecimens(row.id).map(s => s.source_image), ["a"]);
+    assert.deepEqual(d.getPicsMap(row.id), { a: "/r/Quercus_alba/pics/a.jpg" });
+  }
+}));
