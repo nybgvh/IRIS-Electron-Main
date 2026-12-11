@@ -354,19 +354,19 @@ function inspectSource(user, root, id) {
   const row = db.getGbifSource(user.id, id);
   if (!row || row.root_dir !== root) return { reason: "This image is not in the library of this output folder." };
   if (!/^\d+$/.test(String(row.gbif_id))) return { reason: "This library entry has no valid GBIF id." };
-  if (!row.file_path) return { reason: "Its image was removed from the library." };
+  if (!row.file_path) return { reason: "A library image was removed from the library folder." };
   const src = libraryFile(row);
-  if (!src) return { reason: `Its image is not in the library folder (${GBIF_DIRNAME}).` };
+  if (!src) return { reason: `A library image is not in the library folder (${GBIF_DIRNAME}).` };
   let head = Buffer.alloc(16);
   try {
-    if (!fs.lstatSync(src).isFile()) return { reason: "Its library file is not a regular file." };
+    if (!fs.lstatSync(src).isFile()) return { reason: "A library file is not a regular file." };
     const fd = fs.openSync(src, "r");
     try { head = head.subarray(0, fs.readSync(fd, head, 0, head.length, 0)); } finally { fs.closeSync(fd); }
   } catch (e) {
-    return { reason: e.code === "ENOENT" ? "Its image file is missing from the library folder." : `Its image file could not be read (${e.code || e.message}).` };
+    return { reason: e.code === "ENOENT" ? "An image file is missing from the library folder." : `An image file could not be read (${e.code || e.message}).` };
   }
   const type = sniffImage(head);
-  if (!type) return { reason: "Its library file is not an image." };
+  if (!type) return { reason: "A library file is not an image." };
   if (type.ext === ".gif") return { reason: "GIF images cannot be transcribed." };
   return { row, src, type };
 }
@@ -405,7 +405,7 @@ async function copyIntoSpecies(user, rootDir, sourceIds, picsDir) {
     let jpeg = null;
     if (isTiff) {
       try { jpeg = await tiffToJpeg(fs.readFileSync(s.src)); }
-      catch (e) { missing.push({ sourceId: id, reason: `Its TIFF image could not be converted to JPEG (${e.message}).` }); continue; }
+      catch (e) { missing.push({ sourceId: id, reason: `A TIFF image could not be converted to JPEG (${e.message}).` }); continue; }
     }
     try {
       if (jpeg) fs.writeFileSync(dest, jpeg, { flag: "wx" });

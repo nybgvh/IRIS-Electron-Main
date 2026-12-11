@@ -209,7 +209,7 @@ test("createProject creates nothing when no image can be used", async () => {
   const bobs = libraryImage(bob, root);
   const before = snapshot(root);
   const result = plain(await main.createGbifProject(alice, root, "Quercus alba", [gif.id, gone.id, bobs.id]));
-  assert.match(result.error, /^None of the selected images can be used, so nothing was created\. GIF images cannot be transcribed\. Its image file is missing/);
+  assert.match(result.error, /^None of the selected images can be used, so nothing was created\. GIF images cannot be transcribed\. An image file is missing/);
   assert.deepEqual(result.missing.map(m => m.sourceId), [gif.id, gone.id, bobs.id]);
   assert.deepEqual(snapshot(root), before);
   assert.equal(db.getSpeciesByName(alice.id, "Quercus_alba", root), null);
@@ -252,9 +252,9 @@ test("createProject removes the new species again when no file could be copied",
   const a = libraryImage(alice, root);
   const before = snapshot(root);
   const result = await withStub(gbif, "copyIntoSpecies", () => async (_u, _r, ids) =>
-    ({ copied: [], missing: ids.map(sourceId => ({ sourceId, reason: "Its image file is missing from the library folder." })) }),
+    ({ copied: [], missing: ids.map(sourceId => ({ sourceId, reason: "An image file is missing from the library folder." })) }),
     () => main.createGbifProject(alice, root, "Quercus alba", [a.id]));
-  assert.equal(plain(result).error, "None of the selected images could be copied, so nothing was created. Its image file is missing from the library folder.");
+  assert.equal(plain(result).error, "None of the selected images could be copied, so nothing was created. An image file is missing from the library folder.");
   assert.deepEqual(snapshot(root), before);
   assert.equal(db.getSpeciesByName(alice.id, "Quercus_alba", root), null);
   assert.deepEqual(gbif.list(alice, root).map(r => r.species), [[]]);

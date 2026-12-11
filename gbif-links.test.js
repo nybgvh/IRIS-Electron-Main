@@ -385,7 +385,7 @@ test("copyIntoSpecies never reads a file outside the library folder", async () =
   const pics = newPics(root);
   const result = await gbif.copyIntoSpecies(alice, root, rows.map(r => r.id), pics);
   assert.deepEqual(result.copied, []);
-  for (const m of result.missing) assert.equal(m.reason, "Its image is not in the library folder (_gbif).");
+  for (const m of result.missing) assert.equal(m.reason, "A library image is not in the library folder (_gbif).");
   assert.deepEqual(fs.readdirSync(pics), []);
 });
 
@@ -407,12 +407,12 @@ test("copyIntoSpecies lists GIFs, missing, removed and unreadable files, and nev
   assert.deepEqual(result.copied, []);
   assert.deepEqual(result.missing, [
     { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
-    { sourceId: gone.id, reason: "Its image file is missing from the library folder." },
-    { sourceId: removed.id, reason: "Its image was removed from the library." },
-    { sourceId: html.id, reason: "Its library file is not an image." },
-    { sourceId: tiny.id, reason: "Its library file is not an image." },
+    { sourceId: gone.id, reason: "An image file is missing from the library folder." },
+    { sourceId: removed.id, reason: "A library image was removed from the library folder." },
+    { sourceId: html.id, reason: "A library file is not an image." },
+    { sourceId: tiny.id, reason: "A library file is not an image." },
     { sourceId: taken.id, reason: `A file named GBIF_${taken.gbif_id}.jpg is already in the project.` },
-    { sourceId: linked.id, reason: "Its library file is not a regular file." },
+    { sourceId: linked.id, reason: "A library file is not a regular file." },
   ]);
   assert.equal(fs.readFileSync(path.join(pics, `GBIF_${taken.gbif_id}.jpg`), "utf8"), "the user's own file");
   assert.deepEqual(fs.readdirSync(pics), [`GBIF_${taken.gbif_id}.jpg`]);
@@ -431,7 +431,7 @@ test("copyIntoSpecies converts a TIFF library file to JPEG, and lists one it can
   await withEncoder(() => { throw new Error("encoder broke"); }, async () => {
     const result = await gbif.copyIntoSpecies(alice, root, [broken.id], pics);
     assert.deepEqual(result, { copied: [], missing: [
-      { sourceId: broken.id, reason: "Its TIFF image could not be converted to JPEG (encoder broke)." },
+      { sourceId: broken.id, reason: "A TIFF image could not be converted to JPEG (encoder broke)." },
     ] });
   });
   assert.equal(decoded.width, 3);
