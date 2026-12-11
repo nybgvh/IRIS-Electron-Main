@@ -178,3 +178,23 @@ test("a failed upsertSpecimens or upsertPics keeps the previous rows", () => wit
     assert.deepEqual(d.getPicsMap(row.id), { a: "/r/Quercus_alba/pics/a.jpg" });
   }
 }));
+
+test("deleteSpeciesRows saves once and can run inside a transaction", () => withDb(async (db, dir, file) => {
+  const add = name => {
+    const row = db.upsertSpecies(species(name));
+    db.upsertSpecimens(row.id, [specimen("a")]);
+    db.upsertPics(row.id, { a: `/r/${name}/pics/a.jpg` });
+    return row;
+  };
+  const alba = add("Quercus_alba"), rubra = add("Quercus_rubra");
+  assert.equal(countSaves(file, () => db.deleteSpeciesRows(1, "Quercus_alba", "/r")), 1);
+  assert.equal(countSaves(file, () => db.deleteSpeciesRows(1, "Missing", "/r")), 0);
+  assert.equal(countSaves(file, () => db.transaction(() => db.deleteSpeciesRows(1, "Quercus_rubra", "/r"))), 1);
+  for (const d of [db, await openDb(dir)]) {
+    for (const [name, row] of [["Quercus_alba", alba], ["Quercus_rubra", rubra]]) {
+      assert.equal(d.getSpeciesByName(1, name, "/r"), null);
+      assert.deepEqual(d.getSpecimens(row.id), []);
+      assert.deepEqual(d.getPicsMap(row.id), {});
+    }
+  }
+}));

@@ -370,17 +370,11 @@ function deleteSpecies(userId, name, rootDir) {
 function deleteSpeciesRows(userId, name, rootDir) {
   const row = getSpeciesByName(userId, name, rootDir);
   if (!row) return;
-  db.run("BEGIN TRANSACTION");
-  try {
-    db.run("DELETE FROM specimens WHERE species_id=?", [row.id]);
-    db.run("DELETE FROM pics WHERE species_id=?", [row.id]);
-    db.run("DELETE FROM species WHERE id=?", [row.id]);
-    db.run("COMMIT");
-  } catch (err) {
-    db.run("ROLLBACK");
-    throw err;
-  }
-  persist();
+  transaction(() => {
+    run("DELETE FROM specimens WHERE species_id=?", [row.id]);
+    run("DELETE FROM pics WHERE species_id=?", [row.id]);
+    run("DELETE FROM species WHERE id=?", [row.id]);
+  });
 }
 
 // ── GBIF library ──────────────────────────────────────────────────────────────
