@@ -136,7 +136,8 @@ const UNPACKED = require("./package.json").build.asarUnpack.map((glob) => {
   return m[1];
 });
 
-function unpackedLayout({ omit = [], emptyData = false } = {}) {
+// emptyData leaves the English data out; damagedData puts a 0-byte file in its place.
+function unpackedLayout({ omit = [], emptyData = false, damagedData = false } = {}) {
   const dir = tmpDir("iris-ocr-layout-");
   for (const f of ["ocr-tesseract.js", "image-normalize.js"]) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
   for (const name of UNPACKED) {
@@ -144,9 +145,10 @@ function unpackedLayout({ omit = [], emptyData = false } = {}) {
     const from = path.join(__dirname, "node_modules", name), to = path.join(dir, "node_modules", name);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     if (name === "tesseract.js") fs.cpSync(from, to, { recursive: true });
-    else if (name === "@tesseract.js-data/eng" && emptyData) {
+    else if (name === "@tesseract.js-data/eng" && (emptyData || damagedData)) {
       fs.mkdirSync(path.join(to, "4.0.0_best_int"), { recursive: true });
       fs.copyFileSync(path.join(from, "package.json"), path.join(to, "package.json"));
+      if (damagedData) fs.writeFileSync(path.join(to, "4.0.0_best_int", "eng.traineddata.gz"), "");
     } else fs.symlinkSync(from, to, "junction");
   }
   return require(path.join(dir, "ocr-tesseract.js"));
@@ -177,4 +179,19 @@ test("missing language data fails the start, with no download", async () => {
     return true;
   });
   await engine.terminate();
+});
+
+test("damaged language data fails the start without an uncaught error", async () => {
+  const uncaught = [];
+  const spy = (err) => uncaught.push(err);
+  process.on("uncaughtException", spy);
+  try {
+    const engine = unpackedLayout({ damagedData: true }).createOcrEngine({});
+    await assert.rejects(engine.ready, /initialization failed/);
+    await new Promise((r) => setTimeout(r, 200)); // the worker's later answers arrive
+    await engine.terminate();
+  } finally {
+    process.removeListener("uncaughtException", spy);
+  }
+  assert.deepEqual(uncaught.map((e) => String(e && e.message || e)), []);
 });

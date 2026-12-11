@@ -47,6 +47,12 @@ function workerPaths() {
 // createWorker() through src/worker/node/spawnWorker.js; that module is
 // wrapped before tesseract.js first loads, so the engine being started gets
 // the thread and listens to it.
+//
+// tesseract.js 7.0.0 also answers a failed initialize (damaged language data)
+// with a reject and then a resolve. The second answer finds no pending promise
+// and would throw in the main process, which Electron shows as an error
+// dialog. The start has already failed through the reject and errorHandler,
+// so src/worker/node/onMessage.js is wrapped too and the extra answer ignored.
 let onSpawn = null;
 let tesseract = null;
 function loadTesseract() {
@@ -59,8 +65,15 @@ function loadTesseract() {
     return thread;
   };
   require.cache[spawnFile].exports = guardedSpawn;
+  const onMessageFile = require.resolve("tesseract.js/src/worker/node/onMessage.js");
+  require(onMessageFile);
+  const guardedOnMessage = (thread, handler) => thread.on("message", (packet) => {
+    try { handler(packet); } catch (_) { /* a second answer to a failed initialize */ }
+  });
+  require.cache[onMessageFile].exports = guardedOnMessage;
   const loaded = require("tesseract.js");
-  if (require("tesseract.js/src/worker/node/index.js").spawnWorker !== guardedSpawn) {
+  const nodeWorker = require("tesseract.js/src/worker/node/index.js");
+  if (nodeWorker.spawnWorker !== guardedSpawn || nodeWorker.onMessage !== guardedOnMessage) {
     throw new Error("tesseract.js was loaded before its worker thread could be guarded");
   }
   tesseract = loaded;
