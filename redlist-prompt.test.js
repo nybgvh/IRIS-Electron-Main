@@ -59,6 +59,12 @@ test("with inference on the prompt adds the exception and the inference block on
   assert.deepEqual(recordsIn(on), records);
 });
 
+test("with inference on the Inferred: marker stays in English in any output language", () => {
+  const es = main.build("Spanish", records, { inferHabitat: true });
+  assert.match(es, /Write the entire output in Spanish\./);
+  assert.match(es, /the word "Inferred:" must always be written exactly as "Inferred:" in English, regardless of the output language\./);
+});
+
 test("dollar sequences and slot names in the records or language stay literal", () => {
   const tricky = [
     { filename: "c.json", source_image: "c", locality: "$& $' $` $$ $1 $<x>", habitat: "{records} {language} {habitatInference}" },

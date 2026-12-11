@@ -196,8 +196,9 @@ Records:
 {records}
 `;
 
-// Habitat inference, in Mehreen's wording. With redlist.inferHabitat off both
-// slots are empty and the prompt is the one used before.
+// Habitat inference, in Mehreen's wording plus one line that keeps "Inferred:"
+// in English. With redlist.inferHabitat off both slots are empty and the
+// prompt is the one used before.
 const REDLIST_HABITAT_EXCEPTION = `
 The ONE exception is the habitat section, where inference is required (see HABITAT INFERENCE below).`;
 const REDLIST_HABITAT_INFERENCE = `
@@ -208,6 +209,7 @@ even when no habitat is stated on any label. Base the prediction on the evidence
 locality, country, coordinates, elevation, growth form, associated vegetation and any habitat notes.
 Rules for this inference:
 1. Begin each predicted category with the word "Inferred:" so it is clearly separate from facts stated on labels.
+   Like "source_image:", the word "Inferred:" must always be written exactly as "Inferred:" in English, regardless of the output language.
 2. After each prediction give the evidence it rests on, with source_image citations where the evidence comes from specific records.
 3. State your confidence (high, medium or low) for each predicted category.
 4. Never present an inferred category as if it were written on a label. Facts stated on labels go in the other
