@@ -171,6 +171,7 @@ test("a row kept only as a citation can be imported again and keeps its citation
 test("a row whose library file was deleted outside the app can be imported again", () => withLibrary(async root => {
   const first = await gbif.saveImport(user, root, "112", PNG);
   gbif.setHidden(user, root, [first.id], true);
+  db.setGbifUnusable(user.id, [first.id], true); // as if a species project had left it out
   fs.unlinkSync(first.file_path); // deleted in Finder or Explorer
   assert.equal(gbif.list(user, root)[0].usable, false);
 

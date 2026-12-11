@@ -33,11 +33,11 @@ test("a database made before these tables opens and gains them", async () => {
   const key = require.resolve("./database");
   const shared = require.cache[key];
   try {
-    // A database file with a library row and without the two new tables.
+    // A database file with a library row and without the three new tables.
     const file = path.join(dir, "redlist.db");
     const SQL = await require("sql.js")();
     const made = new SQL.Database(fs.readFileSync(path.join(userData, "redlist.db")));
-    made.run("DROP TABLE gbif_species_links; DROP TABLE gbif_tray_hidden;");
+    made.run("DROP TABLE gbif_species_links; DROP TABLE gbif_tray_hidden; DROP TABLE gbif_unusable;");
     made.run("INSERT INTO gbif_sources (user_id, root_dir, gbif_id, file_path) VALUES (1, '/r', '5', '/r/_gbif/GBIF_5.jpg')");
     fs.writeFileSync(file, Buffer.from(made.export()));
     const old = new SQL.Database(fs.readFileSync(file));
@@ -53,6 +53,9 @@ test("a database made before these tables opens and gains them", async () => {
     fresh.linkGbifToSpecies(1, "/r", row.id, "Quercus_alba", "GBIF_5.jpg");
     fresh.setGbifHidden(1, [row.id], true);
     assert.equal(fresh.listGbifLibrary(1, "/r")[0].hidden, 1);
+    assert.equal(fresh.listGbifLibrary(1, "/r")[0].unusable, 0);
+    fresh.setGbifUnusable(1, [row.id], true);
+    assert.equal(fresh.listGbifLibrary(1, "/r")[0].unusable, 1);
   } finally {
     require.cache[key] = shared;
     fs.rmSync(dir, { recursive: true, force: true });
@@ -241,9 +244,12 @@ test("list() says which rows have a library file that can go into a species proj
   const outside = db.createGbifSource({ user_id: alice.id, root_dir: root, gbif_id: String(nextGbifId++),
     file_path: path.join(root, "elsewhere.jpg") });
   fs.writeFileSync(path.join(root, "elsewhere.jpg"), JPEG);
+  const marked = libraryImage(alice, root, GIF, ".jpg"); // left out of a species project for its bytes
+  db.setGbifUnusable(alice.id, [marked.id], true);
   const usable = new Map(gbif.list(alice, root).map(r => [r.id, r.usable]));
-  assert.deepEqual([jpg, png, gif, gone, removed, outside].map(r => usable.get(r.id)),
-    [true, true, false, false, false, false]);
+  assert.deepEqual([jpg, png, gif, gone, removed, outside, marked].map(r => usable.get(r.id)),
+    [true, true, false, false, false, false, false]);
+  assert.ok(gbif.list(alice, root).every(r => !("unusable" in r)));
 });
 
 test("a species deleted outside the app, or a new one with its name, frees its images", () => {
@@ -527,17 +533,19 @@ async function savedRows(sql, params = []) {
   return out;
 }
 
-test("remove() of a row in no species deletes its file, row, hidden flag and stale links", async () => {
+test("remove() of a row in no species deletes its file, row, hidden flag, unusable mark and stale links", async () => {
   const root = makeRoot();
   const a = libraryImage(alice, root), b = libraryImage(alice, root);
   addSpecies(alice.id, root, "Quercus_alba"); // its folder is gone, so the link is stale
   db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
   gbif.setHidden(alice, root, [a.id], true);
+  db.setGbifUnusable(alice.id, [a.id], true);
 
   assert.deepEqual(gbif.remove(alice, a.id), { ok: true });
   assert.equal(fs.existsSync(a.file_path), false);
   assert.equal(db.getGbifSource(alice.id, a.id), null);
   assert.deepEqual(await savedRows("SELECT * FROM gbif_tray_hidden WHERE gbif_source_id=?", [a.id]), []);
+  assert.deepEqual(await savedRows("SELECT * FROM gbif_unusable WHERE gbif_source_id=?", [a.id]), []);
   assert.deepEqual(await savedRows("SELECT * FROM gbif_species_links WHERE gbif_source_id=?", [a.id]), []);
   assert.deepEqual(fs.readFileSync(b.file_path), JPEG);
   assert.deepEqual(gbif.list(alice, root).map(r => r.id), [b.id]);

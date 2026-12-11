@@ -184,15 +184,15 @@ test("createProject copies the images, links the rows, clears their hidden flags
   assert.deepEqual(Object.keys(db.getPicsMap(db.getSpeciesByName(alice.id, "Quercus_alba", root).id)).sort(),
     copies.map(f => f.replace(/\.\w+$/, "")));
   // The library is unchanged; the copied rows left the selection as used, the
-  // GIF as hidden, and the rows of another user or folder are untouched.
+  // GIF as unusable, and the rows of another user or folder are untouched.
   assert.deepEqual(snapshot(path.join(root, "_gbif")), library);
   for (const r of gbif.list(alice, root)) {
     const copied = r.id !== gif.id;
     assert.deepEqual(r.species, copied ? ["Quercus_alba"] : [], `row ${r.id}`);
-    assert.equal(r.hidden, !copied);
+    assert.deepEqual([r.hidden, r.usable], [false, copied], `row ${r.id}`);
   }
-  assert.deepEqual(gbif.list(bob, root).map(r => [r.species, r.hidden]), [[[], false]]);
-  assert.deepEqual(gbif.list(alice, otherRoot).map(r => [r.species, r.hidden]), [[[], false]]);
+  assert.deepEqual(gbif.list(bob, root).map(r => [r.species, r.hidden, r.usable]), [[[], false, true]]);
+  assert.deepEqual(gbif.list(alice, otherRoot).map(r => [r.species, r.hidden, r.usable]), [[[], false, true]]);
 
   const sources = JSON.parse(fs.readFileSync(path.join(dir, "vv_run", "gbif_sources.json"), "utf8"));
   assert.deepEqual(Object.keys(sources).sort(), copies.map(f => f.replace(/\.\w+$/, "")));
@@ -233,18 +233,30 @@ test("createProject takes a GIF saved under a .jpg name out of the selection and
   assert.deepEqual(result.missing, [{ sourceId: old.id, reason: "GIF images cannot be transcribed.", unusable: true }]);
   assert.deepEqual(selection(), []);
   const row = gbif.list(alice, root).find(r => r.id === old.id);
-  assert.deepEqual([row.hidden, row.species, row.file_path, row.citation], [true, [], old.file_path, old.citation]);
+  assert.deepEqual([row.usable, row.hidden, row.species, row.file_path, row.citation], [false, false, [], old.file_path, old.citation]);
   assert.deepEqual(fs.readFileSync(old.file_path), GIF);
+
+  // It is not offered back as removed by the user (Import, Add to Library and
+  // References' "Add to selection" take hidden, usable rows in no species);
+  // an image the user did remove still is.
+  const mine = libraryImage(alice, root);
+  gbif.setHidden(alice, root, [mine.id], true);
+  const offeredBack = () => gbif.list(alice, root).filter(r => r.hidden && r.file_path && r.usable && !r.species.length).map(r => r.id);
+  assert.deepEqual(offeredBack(), [mine.id]);
+  gbif.setHidden(alice, root, [old.id], true);
+  assert.deepEqual(offeredBack(), [mine.id]);
+  gbif.setHidden(alice, root, [old.id, mine.id], false);
 
   // When only such rows are selected, nothing is created and they still leave the selection.
   const again = libraryImage(alice, root, GIF, ".jpg");
-  assert.deepEqual(selection(), [again.id]);
+  assert.deepEqual(selection().sort(), [mine.id, again.id].sort());
   const failed = plain(await main.createGbifProject(alice, root, "Quercus rubra", [again.id]));
   assert.match(failed.error, /^None of the selected images can be used, so nothing was created\. GIF images cannot be transcribed\./);
   assert.equal(fs.existsSync(path.join(root, "Quercus_rubra")), false);
-  assert.deepEqual(selection(), []);
+  assert.deepEqual(selection(), [mine.id]);
   assert.deepEqual(fs.readFileSync(again.file_path), GIF);
   assert.equal(db.getGbifSource(alice.id, again.id).citation, again.citation);
+  assert.equal(gbif.list(alice, root).find(r => r.id === again.id).usable, false);
 });
 
 test("createProject checks the folder, the name and the ids before creating anything", async () => {

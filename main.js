@@ -1297,8 +1297,9 @@ handleApp("gbif:setHidden", async (_e, rootDir, sourceIds, hidden) => {
 // { ok, folderName, displayName, rootDir, copied, missing, warnings }, where
 // `copied` is a count and `missing` lists { sourceId, reason } for the rows
 // that were left out. Rows left out for their bytes (GIF, not an image;
-// marked `unusable`) also leave the selection, so they do not come back
-// after every Create; only their hidden flag is set.
+// marked `unusable`) are marked so in the database, which takes them out of
+// the selection without counting them as removed by the user, so they are
+// not offered back; their files and citations stay.
 async function createGbifProject(user, rootDir, name, sourceIds) {
   if (typeof rootDir !== "string" || !path.isAbsolute(rootDir)) {
     return { error: "No output folder is open. Please set an output folder in Settings first." };
@@ -1306,14 +1307,14 @@ async function createGbifProject(user, rootDir, name, sourceIds) {
   const named = speciesFolderName(name);
   if (named.error) return named;
   const reasons = missing => [...new Set(missing.map(m => m.reason))].slice(0, 3).join(" ");
-  const hideUnusable = missing => {
+  const markUnusable = missing => {
     const ids = missing.filter(m => m.unusable).map(m => m.sourceId);
-    if (ids.length) db.setGbifHidden(user.id, ids, true);
+    if (ids.length) db.setGbifUnusable(user.id, ids, true);
   };
 
   const plan = gbifService.checkCopyable(user, rootDir, sourceIds);
   if (!plan.copyable.length) {
-    try { hideUnusable(plan.missing); } catch (_) { /* the selection stays as it was */ }
+    try { markUnusable(plan.missing); } catch (_) { /* the selection stays as it was */ }
     return { error: `None of the selected images can be used, so nothing was created. ${reasons(plan.missing)}`, missing: plan.missing };
   }
 
@@ -1336,7 +1337,7 @@ async function createGbifProject(user, rootDir, name, sourceIds) {
     db.transaction(() => {
       for (const c of copy.copied) db.linkGbifToSpecies(user.id, plan.root, c.sourceId, created.folderName, c.fileName);
       db.setGbifHidden(user.id, copy.copied.map(c => c.sourceId), false);
-      hideUnusable([...plan.missing, ...copy.missing]);
+      markUnusable([...plan.missing, ...copy.missing]);
     });
   } catch (err) {
     warnings.push(`The images were copied, but they could not be marked as used, so they still show in the selection (${err.message}).`);

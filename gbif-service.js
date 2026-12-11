@@ -187,6 +187,7 @@ async function saveImport(user, rootDir, ref, imageData) {
     db.transaction(() => {
       db.setGbifFilePath(user.id, again.id, filePath);
       db.setGbifHidden(user.id, [again.id], false);
+      db.setGbifUnusable(user.id, [again.id], false); // the new file is judged afresh
     });
     return { ...db.getGbifSource(user.id, again.id), imported: true };
   }
@@ -267,20 +268,22 @@ function sniffImage(buf) {
 
 // The library rows of rootDir (without raw_json), each with `species`, the
 // species projects it was copied into, `hidden`, true when the user removed it
-// from the selection, and `usable`, false when its file cannot go into one.
+// from the selection, and `usable`, false when its file cannot go into one
+// (also when a species project left it out for its bytes).
 function list(user, rootDir) {
   const root = requireRoot(rootDir);
   const species = linkedSpecies(user, root);
-  return db.listGbifLibrary(user.id, root).map(row => ({
+  return db.listGbifLibrary(user.id, root).map(({ unusable, ...row }) => ({
     ...row, hidden: !!row.hidden, species: species.get(row.id) || [],
-    usable: isUsableLibraryFile(row),
+    usable: !unusable && isUsableLibraryFile(row),
   }));
 }
 
 // Whether the library file of `row` can go into a species project, judged by
 // lstat and name only. Nothing is read, so a cloud-only file (such as a
 // Dropbox placeholder) is not downloaded; copyIntoSpecies still checks the
-// real format.
+// real format, and a row it leaves out for its bytes is marked in the
+// database (gbif_unusable).
 function isUsableLibraryFile(row) {
   const file = libraryFile(row);
   if (!file || path.extname(file).toLowerCase() === ".gif") return false;
@@ -635,6 +638,7 @@ function remove(user, id) {
       db.removeGbifSource(user.id, id);
       db.unlinkGbifSource(user.id, id);
       db.setGbifHidden(user.id, [id], false);
+      db.setGbifUnusable(user.id, [id], false);
     });
   }
   // After the database change, so a failed one never costs the file.

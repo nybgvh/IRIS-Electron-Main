@@ -138,6 +138,15 @@ const SCHEMA = `
     gbif_source_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, gbif_source_id)
   );
+
+  -- Library rows a species project left out for their bytes (a GIF, or a file
+  -- that is not an image, saved under an image name by older versions). They
+  -- cannot go into the selection until the image is downloaded again.
+  CREATE TABLE IF NOT EXISTS gbif_unusable (
+    user_id        INTEGER NOT NULL,
+    gbif_source_id INTEGER NOT NULL,
+    PRIMARY KEY (user_id, gbif_source_id)
+  );
 `;
 
 // ── Persist ───────────────────────────────────────────────────────────────────
@@ -440,14 +449,16 @@ function removeGbifSource(userId, id) {
 
 // The library rows of a folder without raw_json (the full API record, the
 // bulk of each row), each with hidden = 1 when the user removed it from the
-// selection.
+// selection and unusable = 1 when a species project left it out for its bytes.
 function listGbifLibrary(userId, rootDir) {
   return all(`
     SELECT g.id, g.user_id, g.root_dir, g.gbif_id, g.file_path, g.occurrence_url, g.image_url,
            g.citation, g.scientific_name, g.dataset_key, g.dataset_title, g.dataset_doi,
            g.publisher, g.catalog_number, g.country, g.latitude, g.longitude, g.created_at,
            EXISTS (SELECT 1 FROM gbif_tray_hidden h
-                   WHERE h.user_id = g.user_id AND h.gbif_source_id = g.id) AS hidden
+                   WHERE h.user_id = g.user_id AND h.gbif_source_id = g.id) AS hidden,
+           EXISTS (SELECT 1 FROM gbif_unusable u
+                   WHERE u.user_id = g.user_id AND u.gbif_source_id = g.id) AS unusable
     FROM gbif_sources g
     WHERE g.user_id=? AND g.root_dir=?
     ORDER BY g.created_at DESC, g.id DESC
@@ -519,6 +530,21 @@ function setGbifHidden(userId, sourceIds, hidden) {
   });
 }
 
+// Marks library rows a species project left out for their bytes, or clears
+// the mark, in one transaction. Only this user's rows can be marked.
+function setGbifUnusable(userId, sourceIds, unusable) {
+  transaction(() => {
+    for (const id of sourceIds) {
+      if (unusable) {
+        run(`INSERT OR IGNORE INTO gbif_unusable (user_id, gbif_source_id)
+             SELECT user_id, id FROM gbif_sources WHERE user_id=? AND id=?`, [userId, id]);
+      } else {
+        run("DELETE FROM gbif_unusable WHERE user_id=? AND gbif_source_id=?", [userId, id]);
+      }
+    }
+  });
+}
+
 function createGbifBookmark(rec) {
   run("INSERT INTO gbif_bookmarks (user_id, root_dir, url, label) VALUES (?,?,?,?)",
     [rec.user_id, rec.root_dir, rec.url, rec.label ?? null]);
@@ -558,6 +584,6 @@ module.exports = {
   transaction,
   createGbifSource, findGbifByGbifId, listGbifSources, getGbifSource, removeGbifSource,
   listGbifLibrary, clearGbifFilePath, setGbifFilePath, countOtherGbifFileUses,
-  linkGbifToSpecies, listGbifLinks, unlinkGbifSpecies, unlinkGbifSource, setGbifHidden,
+  linkGbifToSpecies, listGbifLinks, unlinkGbifSpecies, unlinkGbifSource, setGbifHidden, setGbifUnusable,
   createGbifBookmark, findGbifBookmarkByUrl, findGbifBookmarkById, listGbifBookmarks, removeGbifBookmark,
 };
