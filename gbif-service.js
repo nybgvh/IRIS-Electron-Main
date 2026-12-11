@@ -265,20 +265,22 @@ function list(user, rootDir) {
 }
 
 // Library row id → names of the species of root that hold its copy. A link
-// counts only while its species exists and its copy is still in the species'
-// pics/ folder, so the images of a species deleted outside the app (or of a
-// new species that reuses its name) are free again.
+// counts while its species exists and its pics/ folder holds the copy or
+// cannot be read, so the images of a species deleted outside the app (or of a
+// new species that reuses its name) are free again, but a folder that only
+// failed to open (permissions, I/O) never frees its images.
 function linkedSpecies(user, root) {
-  const picsOf = new Map(); // species name → file names in its pics/, or null
+  const picsOf = new Map(); // species name → file names in its pics/, null (gone) or "unknown"
   const out = new Map();
   for (const link of db.listGbifLinks(user.id, root)) {
     if (!picsOf.has(link.species_name)) {
       let names = null;
-      try { names = new Set(fs.readdirSync(path.join(root, link.species_name, "pics"))); } catch (_) { /* gone */ }
+      try { names = new Set(fs.readdirSync(path.join(root, link.species_name, "pics"))); }
+      catch (err) { if (err.code !== "ENOENT" && err.code !== "ENOTDIR") names = "unknown"; } // unreadable: keep the link
       picsOf.set(link.species_name, names);
     }
     const names = picsOf.get(link.species_name);
-    if (!names || !names.has(link.file_name)) continue;
+    if (!names || (names !== "unknown" && !names.has(link.file_name))) continue;
     if (!out.has(link.gbif_source_id)) out.set(link.gbif_source_id, []);
     out.get(link.gbif_source_id).push(link.species_name);
   }

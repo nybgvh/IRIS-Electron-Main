@@ -564,6 +564,22 @@ test("remove() of a row in a species keeps its citation and the species' copy", 
   assert.equal(gbif.list(alice, root)[0].citation, a.citation);
 });
 
+test("remove() keeps the citation of a row whose species' pics/ folder cannot be read", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const copy = `GBIF_${a.gbif_id}.jpg`;
+  speciesWith(alice, root, "Quercus_alba", [copy]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", copy);
+  const pics = path.join(root, "Quercus_alba", "pics");
+  fs.chmodSync(pics, 0o000);
+  try {
+    assert.deepEqual(gbif.list(alice, root)[0].species, ["Quercus_alba"]);
+    assert.deepEqual(gbif.remove(alice, a.id), { ok: true, kept: true, species: ["Quercus_alba"] });
+  } finally { fs.chmodSync(pics, 0o755); }
+  assert.equal(db.getGbifSource(alice.id, a.id).citation, a.citation);
+  assert.ok(fs.existsSync(path.join(pics, copy)));
+});
+
 test("remove() keeps a library file that another account's row still uses", () => {
   const root = makeRoot();
   const a = libraryImage(alice, root);
