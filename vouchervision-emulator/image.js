@@ -7,23 +7,23 @@
  * sends it inline. We do the same with Electron's nativeImage so no native
  * imaging dependency is needed. (VVGO actually OCRs a YOLO label collage cut
  * from the resized image; the emulator OCRs the whole resized image.)
+ * nativeImage ignores a JPEG's EXIF orientation and the re-encode drops it, so
+ * phone photos are turned upright first.
  */
+
+const { uprightImage } = require("../image-normalize");
 
 const MAX_PIXELS   = 5200000;
 const JPEG_QUALITY = 95;
 
-let nativeImage = null;
-try { ({ nativeImage } = require("electron")); } catch (_) { /* not running under Electron */ }
-
 // Returns { data: Buffer, mimeType, width, height, resized }.
 function prepareImage(bytes, mimeType) {
   const fallback = { data: bytes, mimeType: mimeType || "image/jpeg", width: 0, height: 0, resized: false };
-  if (!nativeImage || typeof nativeImage.createFromBuffer !== "function") return fallback;
+  // null without Electron's nativeImage, or for TIFF/WebP — nativeImage decodes PNG/JPEG only
+  const decoded = uprightImage(bytes);
+  if (!decoded) return fallback;
 
-  let img;
-  try { img = nativeImage.createFromBuffer(bytes); } catch (_) { return fallback; }
-  if (!img || img.isEmpty()) return fallback; // e.g. TIFF/WebP — nativeImage decodes PNG/JPEG only
-
+  let img = decoded.image;
   const { width, height } = img.getSize();
   let w = width, h = height, resized = false;
   if (w * h > MAX_PIXELS) {

@@ -287,3 +287,23 @@ test("uprightImage keeps its fallbacks", () => {
     assert.deepEqual(out.image.getSize(), { width: 2, height: 3 });
   }
 });
+
+test("prepareImage encodes orientation 1 as before and resizes rotated photos by their upright size", () => {
+  // Orientation 1: the decoded image itself, no resize, JPEG quality 95.
+  let native = fakeNativeImage();
+  let out = loadWith(native).prepareImage(withOrientation(1, true), "image/jpeg");
+  assert.deepEqual(JSON.parse(out.data), { image: 0, quality: 95 });
+  assert.deepEqual([out.mimeType, out.width, out.height, out.resized], ["image/jpeg", 2, 3, false]);
+
+  // Orientation 6 on a sideways 2000 x 4000 photo: turned to 4000 x 2000, then
+  // scaled under 5.2 MP from that size.
+  native = fakeNativeImage({ size: { width: 2000, height: 4000 } });
+  out = loadWith(native).prepareImage(withOrientation(6, false), "image/jpeg");
+  assert.equal(out.resized, true);
+  assert.ok(out.width > out.height, `${out.width} x ${out.height}`);
+  assert.ok(out.width * out.height <= 5200000);
+  assert.deepEqual([out.width, out.height], [3224, 1612]);
+  const sent = native.made[JSON.parse(out.data).image];
+  assert.equal(sent.from.resizedFrom.from, "bitmap");
+  assert.equal(JSON.parse(out.data).quality, 95);
+});
