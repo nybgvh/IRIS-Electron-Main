@@ -2691,6 +2691,24 @@ const ReferencesPage = (function () {
     const sp = state.species.find(s => s.name === name);
     return sp ? sp.displayName : String(name).replace(/_/g, " ");
   }
+  // `the species "A" uses` or `the species "A" and "B" use`, from folder names.
+  function speciesUse(names) {
+    const q = names.map(n => `"${speciesLabel(n)}"`);
+    const list = q.length > 1 ? `${q.slice(0, -1).join(", ")} and ${q[q.length - 1]}` : q[0];
+    return `the species ${list} ${q.length > 1 ? "use" : "uses"}`;
+  }
+
+  // The Remove question for `row`. A row whose image is in a species project
+  // keeps its citation: only its library file is deleted (gbif-service remove()).
+  function removeQuestion(row) {
+    const sp = row.species || [];
+    if (!sp.length) return `Remove the GBIF ${row.gbif_id} reference?` +
+      (row.file_path ? " This also deletes the downloaded image from the library folder." : "");
+    const many = sp.length > 1;
+    return `Delete the downloaded image of GBIF ${row.gbif_id} from the library folder?\n\n` +
+      `The reference and its citation stay in References, because ${speciesUse(sp)} this image. ` +
+      `The ${many ? "copies" : "copy"} inside ${many ? "those species are" : "that species is"} not deleted.`;
+  }
 
   // Loads the rows of state.rootDir. Returns false, leaving r.rows alone, when
   // a newer load, a folder change or a sign-out (reset) came in meanwhile.
@@ -2757,6 +2775,11 @@ const ReferencesPage = (function () {
 
   function renderRow(row) {
     const thumb = fileUri(row.file_path);
+    // A row kept for a species project, whose library image is already gone,
+    // has nothing left to remove.
+    const noRemove = !thumb && (row.species || []).length
+      ? ` disabled title="${esc(`The citation stays in References while ${speciesUse(row.species)} this image. Its library image was already removed.`)}"`
+      : "";
     return `
       <div class="ref-row" data-id="${row.id}">
         <div class="ref-thumb">
@@ -2785,7 +2808,7 @@ const ReferencesPage = (function () {
           <button class="btn ghost sm" data-copy="${row.id}">Copy citation</button>
           ${thumb ? `<button class="btn ghost sm" data-view="${row.id}">View image</button>` : ""}
           ${thumb && row.hidden && !(row.species || []).length ? `<button class="btn ghost sm" data-unhide="${row.id}" title="Put this image back in the GBIF selection, from which you can create a species project">Add to selection</button>` : ""}
-          <button class="btn danger sm" data-del="${row.id}">Remove</button>
+          <button class="btn danger sm" data-del="${row.id}"${noRemove}>Remove</button>
         </div>
       </div>`;
   }
@@ -2922,12 +2945,21 @@ const ReferencesPage = (function () {
     c.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
       const row = r.rows.find(x => x.id === Number(b.dataset.del));
       if (!row) return;
-      if (!confirm(`Remove the GBIF ${row.gbif_id} reference? This also deletes the downloaded image from the library folder.`)) return;
+      if (!confirm(removeQuestion(row))) return;
+      const root = state.rootDir;
+      b.disabled = true;
       try {
-        await window.api.gbif.remove(row.id);
+        const res = await window.api.gbif.remove(row.id);
+        if (state.rootDir !== root) return;
         if (await load()) render();
-        toast("Reference removed.");
-      } catch (err) { toast(err.message, "error"); }
+        if (GbifPage.isMounted()) GbifPage.refresh();
+        toast(res && res.kept
+          ? `Library image deleted. The citation stays in References${(res.species || []).length ? `, because ${speciesUse(res.species)} this image` : ""}.`
+          : "Reference removed.");
+      } catch (err) {
+        b.disabled = false;
+        if (state.rootDir === root) toast(err.message, "error");
+      }
     }));
   }
 
