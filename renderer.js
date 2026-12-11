@@ -2443,6 +2443,7 @@ const GbifPage = (function () {
       } catch (err) {
         setRunning(false);
         showError(err.message || "The species project could not be created.");
+        loadTray(); // drops rows whose files are gone; Create follows the reloaded rows
         input.focus();
         return;
       }
