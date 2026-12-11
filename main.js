@@ -807,7 +807,9 @@ function leftoverNote(dir) {
 
 // Forgets a species in the database: its rows and its links to GBIF library
 // rows, in one transaction, so its library images return to the GBIF
-// selection. The library rows and their files stay.
+// selection. The library rows and their files stay. A row kept only as a
+// citation (its library image was removed) has no file to show there; "Add to
+// Library" imports its image again.
 function forgetSpecies(user, rootDir, speciesName) {
   db.transaction(() => {
     db.deleteSpeciesRows(user.id, speciesName, rootDir);

@@ -129,6 +129,45 @@ test("an old row named .jpg still counts as imported and keeps its file", () => 
   assert.deepEqual(gbifFiles(root), []);
 }));
 
+test("a row kept only as a citation can be imported again and keeps its citation", () => withLibrary(async root => {
+  const first = await gbif.saveImport(user, root, "111", PNG);
+  // Its image went into a species project, then Remove deleted the library file.
+  fs.mkdirSync(path.join(root, "Quercus_alba", "pics"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Quercus_alba", "pics", "GBIF_111.png"), PNG);
+  db.upsertSpecies({ userId: user.id, name: "Quercus_alba", displayName: "Quercus alba", rootDir: root, specimenCount: 0, hasSummary: false });
+  db.linkGbifToSpecies(user.id, root, first.id, "Quercus_alba", "GBIF_111.png");
+  gbif.setHidden(user, root, [first.id], true);
+  assert.equal(gbif.remove(user, first.id).kept, true);
+  assert.deepEqual(gbifFiles(root), []);
+
+  const searched = async () => {
+    const stub = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ count: 1, endOfRecords: true,
+      results: [{ key: 111, media: [{ type: "StillImage", identifier: "https://example.org/image" }] }] }) });
+    try { return (await gbif.enumerateSearch(user, root, "https://www.gbif.org/occurrence/gallery?q=x")).occurrences[0]; }
+    finally { globalThis.fetch = stub; }
+  };
+  assert.equal((await gbif.getOccurrence(user, root, "111")).duplicate, false);
+  assert.equal((await searched()).already_imported, false);
+
+  const again = await gbif.saveImport(user, root, "111", JPEG);
+  assert.equal(again.imported, true);
+  assert.ok(!again.duplicate);
+  assert.equal(again.id, first.id);
+  assert.equal(again.citation, first.citation);
+  assert.equal(again.file_path, path.join(root, "_gbif", "GBIF_111.jpg"));
+  assert.deepEqual(fs.readFileSync(again.file_path), JPEG);
+  assert.equal((await gbif.getOccurrence(user, root, "111")).duplicate, true);
+  assert.equal((await searched()).already_imported, true);
+  assert.equal((await gbif.saveImport(user, root, "111", PNG)).duplicate, true);
+  assert.deepEqual(gbifFiles(root), ["GBIF_111.jpg"]);
+
+  // Once the species is forgotten, the row is back in the selection.
+  db.unlinkGbifSpecies(user.id, root, "Quercus_alba");
+  const [row] = gbif.list(user, root);
+  assert.deepEqual([row.id, row.hidden, row.species, row.file_path], [first.id, false, [], again.file_path]);
+}));
+
 // A real 3 x 2 TIFF; UTIF writes big-endian files.
 function tinyTiff() {
   const UTIF = require("utif2");

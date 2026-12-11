@@ -125,7 +125,8 @@ async function getOccurrence(user, rootDir, ref) {
   }
   const { meta } = await fetchMeta(id);
   const existing = db.findGbifByGbifId(user.id, root, id);
-  return { ...meta, duplicate: !!existing };
+  // A row kept only as a citation (its library file was removed) can be imported again.
+  return { ...meta, duplicate: !!(existing && existing.file_path) };
 }
 
 /*
@@ -133,6 +134,8 @@ async function getOccurrence(user, rootDir, ref) {
  * WEBVIEW (browser session), so this never fetches the institution's image
  * host. Metadata is re-fetched from api.gbif.org so what we store is
  * authoritative (not whatever the renderer passed). Idempotent per library.
+ * A row kept only as a citation (Remove of an image a species used) gets its
+ * library file back and keeps its citation.
  */
 async function saveImport(user, rootDir, ref, imageData) {
   const root = requireRoot(rootDir);
@@ -140,7 +143,7 @@ async function saveImport(user, rootDir, ref, imageData) {
   if (!id) throw new Error("Invalid GBIF occurrence id.");
 
   const existing = db.findGbifByGbifId(user.id, root, id);
-  if (existing) return { ...existing, duplicate: true };
+  if (existing && existing.file_path) return { ...existing, duplicate: true };
 
   const buffer = decodeImage(imageData);
   if (!buffer || !buffer.length) {
@@ -171,13 +174,21 @@ async function saveImport(user, rootDir, ref, imageData) {
   // Another import of this occurrence may have finished while this one waited.
   // From here on nothing awaits, so no other import can interleave.
   const again = db.findGbifByGbifId(user.id, root, id);
-  if (again) return { ...again, duplicate: true };
+  if (again && again.file_path) return { ...again, duplicate: true };
 
-  // The file is complete on disk before its row exists.
+  // The file is complete on disk before its row exists or names it.
   const gbifDir = path.join(root, GBIF_DIRNAME);
   fs.mkdirSync(gbifDir, { recursive: true });
   const filePath = path.join(gbifDir, `GBIF_${id}${ext}`);
   writeFileAtomic(filePath, bytes);
+
+  if (again) {
+    db.transaction(() => {
+      db.setGbifFilePath(user.id, again.id, filePath);
+      db.setGbifHidden(user.id, [again.id], false);
+    });
+    return { ...db.getGbifSource(user.id, again.id), imported: true };
+  }
 
   const row = db.createGbifSource({
     user_id: user.id,
@@ -493,7 +504,8 @@ async function enumerateSearch(user, rootDir, searchUrl, opts = {}) {
     endOfRecords = !!page.endOfRecords || !(page.results || []).length;
     offset += ENUM_PAGE;
   }
-  const existing = new Set(db.listGbifSources(user.id, root).map(r => String(r.gbif_id)));
+  // A row kept only as a citation has no library file, so it can be imported again.
+  const existing = new Set(db.listGbifSources(user.id, root).filter(r => r.file_path).map(r => String(r.gbif_id)));
   for (const o of out) o.already_imported = existing.has(o.gbif_id);
   return { total, occurrences: out, capped: total > out.length };
 }

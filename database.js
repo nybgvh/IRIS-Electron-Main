@@ -459,6 +459,11 @@ function clearGbifFilePath(userId, id) {
   run("UPDATE gbif_sources SET file_path=NULL WHERE user_id=? AND id=?", [userId, id]);
 }
 
+// Gives a row kept only as a citation its library file again.
+function setGbifFilePath(userId, id, filePath) {
+  run("UPDATE gbif_sources SET file_path=? WHERE user_id=? AND id=?", [filePath, userId, id]);
+}
+
 // How many library rows other than `id`, of any user, name the file at
 // filePath (two accounts can share an output folder). Letter case is ignored,
 // so a doubtful match keeps the file rather than deleting it.
@@ -552,7 +557,7 @@ module.exports = {
   deleteSpecies, deleteSpeciesRows,
   transaction,
   createGbifSource, findGbifByGbifId, listGbifSources, getGbifSource, removeGbifSource,
-  listGbifLibrary, clearGbifFilePath, countOtherGbifFileUses,
+  listGbifLibrary, clearGbifFilePath, setGbifFilePath, countOtherGbifFileUses,
   linkGbifToSpecies, listGbifLinks, unlinkGbifSpecies, unlinkGbifSource, setGbifHidden,
   createGbifBookmark, findGbifBookmarkByUrl, findGbifBookmarkById, listGbifBookmarks, removeGbifBookmark,
 };
