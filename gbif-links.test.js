@@ -231,6 +231,21 @@ test("list() names the species that hold each row, per user", () => {
   assert.deepEqual(gbif.list({ id: 13 }, root), []);
 });
 
+test("list() says which rows have a library file that can go into a species project", () => {
+  const root = makeRoot();
+  const jpg = libraryImage(alice, root, JPEG), png = libraryImage(alice, root, PNG, ".png");
+  const gif = libraryImage(alice, root, GIF, ".gif");
+  const gone = libraryImage(alice, root, null);
+  const removed = libraryImage(alice, root, JPEG);
+  db.clearGbifFilePath(alice.id, removed.id);
+  const outside = db.createGbifSource({ user_id: alice.id, root_dir: root, gbif_id: String(nextGbifId++),
+    file_path: path.join(root, "elsewhere.jpg") });
+  fs.writeFileSync(path.join(root, "elsewhere.jpg"), JPEG);
+  const usable = new Map(gbif.list(alice, root).map(r => [r.id, r.usable]));
+  assert.deepEqual([jpg, png, gif, gone, removed, outside].map(r => usable.get(r.id)),
+    [true, true, false, false, false, false]);
+});
+
 test("a species deleted outside the app, or a new one with its name, frees its images", () => {
   const root = makeRoot();
   const a = libraryImage(alice, root);

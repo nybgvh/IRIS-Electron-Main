@@ -265,14 +265,25 @@ function sniffImage(buf) {
 }
 
 // The library rows of rootDir (without raw_json), each with `species`, the
-// species projects it was copied into, and `hidden`, true when the user
-// removed it from the selection.
+// species projects it was copied into, `hidden`, true when the user removed it
+// from the selection, and `usable`, false when its file cannot go into one.
 function list(user, rootDir) {
   const root = requireRoot(rootDir);
   const species = linkedSpecies(user, root);
   return db.listGbifLibrary(user.id, root).map(row => ({
     ...row, hidden: !!row.hidden, species: species.get(row.id) || [],
+    usable: isUsableLibraryFile(row),
   }));
+}
+
+// Whether the library file of `row` can go into a species project, judged by
+// lstat and name only. Nothing is read, so a cloud-only file (such as a
+// Dropbox placeholder) is not downloaded; copyIntoSpecies still checks the
+// real format.
+function isUsableLibraryFile(row) {
+  const file = libraryFile(row);
+  if (!file || path.extname(file).toLowerCase() === ".gif") return false;
+  try { return fs.lstatSync(file).isFile(); } catch (_) { return false; }
 }
 
 // Library row id → names of the species of root that hold its copy. A link

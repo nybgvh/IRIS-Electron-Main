@@ -1901,8 +1901,9 @@ const GbifPage = (function () {
     currentId: null, onSearch: false, bookmarks: [], menuOpen: false,
     bulk: { running: false, cancel: false }, prompting: false,
     // The selection: library rows of state.rootDir that are in no species
-    // project and were not removed from it. `seq` drops stale loads; `hiding`
-    // holds rows whose removal is still being saved.
+    // project, were not removed from it, and whose file can go into one (not a
+    // GIF, not missing). `seq` drops stale loads; `hiding` holds rows whose
+    // removal is still being saved.
     tray: { rows: [], seq: 0, hiding: new Set() },
   };
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -2304,7 +2305,7 @@ const GbifPage = (function () {
       }
     }
     if (seq !== g.tray.seq || state.rootDir !== root) return;
-    g.tray.rows = rows.filter(row => row.file_path && !row.hidden
+    g.tray.rows = rows.filter(row => row.file_path && row.usable && !row.hidden
       && !(row.species || []).length && !g.tray.hiding.has(row.id));
     renderTray();
   }
@@ -2348,7 +2349,7 @@ const GbifPage = (function () {
   async function removedFromTray(root, gbifIds) {
     const want = new Set(gbifIds.map(String));
     return (await window.api.gbif.list(root))
-      .filter(row => row.hidden && row.file_path && !(row.species || []).length && want.has(String(row.gbif_id)))
+      .filter(row => row.hidden && row.file_path && row.usable && !(row.species || []).length && want.has(String(row.gbif_id)))
       .map(row => row.id);
   }
 
@@ -2826,7 +2827,7 @@ const ReferencesPage = (function () {
         <div class="ref-actions">
           <button class="btn ghost sm" data-copy="${row.id}">Copy citation</button>
           ${thumb ? `<button class="btn ghost sm" data-view="${row.id}">View image</button>` : ""}
-          ${thumb && row.hidden && !(row.species || []).length ? `<button class="btn ghost sm" data-unhide="${row.id}" title="Put this image back in the GBIF selection, from which you can create a species project">Add to selection</button>` : ""}
+          ${thumb && row.hidden && row.usable && !(row.species || []).length ? `<button class="btn ghost sm" data-unhide="${row.id}" title="Put this image back in the GBIF selection, from which you can create a species project">Add to selection</button>` : ""}
           <button class="btn danger sm" data-del="${row.id}"${noRemove}>Remove</button>
         </div>
       </div>`;
