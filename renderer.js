@@ -1880,6 +1880,7 @@ document.querySelectorAll(".app-tab").forEach(t =>
 // Called when the active output folder changes, so per-root GBIF state refreshes.
 function onRootChanged() {
   if (GbifPage.isMounted()) GbifPage.refresh();
+  ReferencesPage.refresh();
 }
 
 // ══════════════════════════════════════════════════════════
@@ -2677,7 +2678,7 @@ const GbifPage = (function () {
 //  lightbox. CSV exports the stored GBIF fields (no separate Library items).
 // ══════════════════════════════════════════════════════════
 const ReferencesPage = (function () {
-  const r = { container: null, rows: [] };
+  const r = { container: null, rows: [], seq: 0 };
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
@@ -2686,14 +2687,22 @@ const ReferencesPage = (function () {
   }
   function fmtDate(s) { return s ? String(s).replace("T", " ").replace(/\.\d+Z?$/, "").replace("Z", " UTC") : "—"; }
 
+  // Loads the rows of state.rootDir. Returns false, leaving r.rows alone, when
+  // a newer load, a folder change or a sign-out (reset) came in meanwhile.
   async function load() {
-    if (!state.rootDir) { r.rows = []; return; }
-    try {
-      r.rows = await window.api.gbif.list(state.rootDir);
-    } catch (err) {
-      r.rows = [];
-      toast(`Could not load references: ${err.message}`, "error");
+    const root = state.rootDir;
+    const seq = ++r.seq;
+    let rows = [];
+    if (root) {
+      try { rows = await window.api.gbif.list(root); }
+      catch (err) {
+        if (seq === r.seq && state.rootDir === root) toast(`Could not load references: ${err.message}`, "error");
+        rows = [];
+      }
     }
+    if (seq !== r.seq || state.rootDir !== root) return false;
+    r.rows = rows;
+    return true;
   }
 
   function render() {
@@ -2737,7 +2746,7 @@ const ReferencesPage = (function () {
       </div>`;
 
     const rf = c.querySelector("#ref-refresh");
-    if (rf) rf.addEventListener("click", async () => { await load(); render(); });
+    if (rf) rf.addEventListener("click", async () => { if (await load()) render(); });
     wire();
   }
 
@@ -2894,8 +2903,7 @@ const ReferencesPage = (function () {
       if (!confirm(`Remove the GBIF ${row.gbif_id} reference? This also deletes the downloaded image from the library folder.`)) return;
       try {
         await window.api.gbif.remove(row.id);
-        await load();
-        render();
+        if (await load()) render();
         toast("Reference removed.");
       } catch (err) { toast(err.message, "error"); }
     }));
@@ -2904,17 +2912,23 @@ const ReferencesPage = (function () {
   async function mount() {
     r.container = document.getElementById("references-panel");
     r.container.innerHTML = '<div class="page-body"><div class="ref-loading">Loading…</div></div>';
-    await load();
-    render();
+    if (await load()) render();
+  }
+
+  // Reloads the page while it is on screen (a hidden page reloads in mount()).
+  async function refresh() {
+    if (!r.container || r.container.classList.contains("hidden")) return;
+    if (await load()) render();
   }
 
   // Sign-out: drop the previous account's rows; mount() reloads them.
   function reset() {
+    r.seq++; // a load still in flight is ignored
     r.rows = [];
     if (r.container) r.container.innerHTML = "";
   }
 
-  return { mount, reset };
+  return { mount, refresh, reset };
 })();
 
 
