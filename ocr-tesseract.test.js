@@ -41,27 +41,42 @@ test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, forc
 
 // ── Paths ─────────────────────────────────────────────────────────────────────
 
-test("unpackedPath maps a path inside app.asar to app.asar.unpacked", () => {
-  assert.equal(ocr.unpackedPath("/Applications/IRIS.app/Contents/Resources/app.asar/node_modules/tesseract.js/src/x.js", "/"),
+const MAC_ARCHIVE = "/Applications/IRIS.app/Contents/Resources/app.asar";
+const WIN_ARCHIVE = "C:\\Program Files\\IRIS\\resources\\app.asar";
+
+test("unpackedPath maps a path inside the app's archive to app.asar.unpacked", () => {
+  assert.equal(ocr.unpackedPath(`${MAC_ARCHIVE}/node_modules/tesseract.js/src/x.js`, MAC_ARCHIVE, "/"),
     "/Applications/IRIS.app/Contents/Resources/app.asar.unpacked/node_modules/tesseract.js/src/x.js");
-  assert.equal(ocr.unpackedPath("C:\\Program Files\\IRIS\\resources\\app.asar\\node_modules\\@tesseract.js-data\\eng\\4.0.0_best_int", "\\"),
+  assert.equal(ocr.unpackedPath(`${WIN_ARCHIVE}\\node_modules\\@tesseract.js-data\\eng\\4.0.0_best_int`, WIN_ARCHIVE, "\\"),
     "C:\\Program Files\\IRIS\\resources\\app.asar.unpacked\\node_modules\\@tesseract.js-data\\eng\\4.0.0_best_int");
+});
+
+test("unpackedPath maps only the app's archive, not a parent folder named app.asar", () => {
+  const archive = "/x/app.asar/IRIS.app/Contents/Resources/app.asar";
+  assert.equal(ocr.unpackedPath(`${archive}/node_modules/a.js`, archive, "/"),
+    "/x/app.asar/IRIS.app/Contents/Resources/app.asar.unpacked/node_modules/a.js");
+  // A checkout inside a folder named app.asar, run by Electron from node_modules.
+  const dev = "/Users/me/app.asar/IRIS/node_modules/tesseract.js/src/x.js";
+  assert.equal(ocr.unpackedPath(dev, "/Users/me/app.asar/IRIS/node_modules/electron/dist/Electron.app/Contents/Resources/app.asar", "/"), dev);
+  assert.equal(ocr.unpackedPath(dev, null, "/"), dev);
 });
 
 test("unpackedPath leaves every other path alone", () => {
   for (const [p, sep] of [
     ["/Users/me/IRIS/node_modules/tesseract.js/src/x.js", "/"],
-    ["/r/app.asar.unpacked/node_modules/x.js", "/"],      // already unpacked
-    ["/r/myapp.asar/node_modules/x.js", "/"],             // not the app's archive
-    ["/r/app.asar", "/"],                                 // the archive itself
-    ["/r/app.asarx/y", "/"],
-    ["C:\\r\\app.asar/x", "\\"],                          // other separator
-  ]) assert.equal(ocr.unpackedPath(p, sep), p);
+    ["/Applications/IRIS.app/Contents/Resources/app.asar.unpacked/node_modules/x.js", "/"], // already unpacked
+    ["/Applications/IRIS.app/Contents/Resources/myapp.asar/node_modules/x.js", "/"],
+    [MAC_ARCHIVE, "/"],                                                                   // the archive itself
+    ["/Applications/IRIS.app/Contents/Resources/app.asarx/y", "/"],
+    ["/r/app.asar/node_modules/x.js", "/"],                                               // some other archive
+  ]) assert.equal(ocr.unpackedPath(p, MAC_ARCHIVE, sep), p);
+  assert.equal(ocr.unpackedPath(`${WIN_ARCHIVE}/x`, WIN_ARCHIVE, "\\"), `${WIN_ARCHIVE}/x`); // other separator
 });
 
-test("unpackedPath uses the platform separator by default", () => {
+test("unpackedPath maps nothing outside a packaged app, and uses the platform separator", () => {
   const p = path.join(path.sep, "r", "app.asar", "node_modules", "x.js");
-  assert.equal(ocr.unpackedPath(p), path.join(path.sep, "r", "app.asar.unpacked", "node_modules", "x.js"));
+  assert.equal(ocr.unpackedPath(p), p); // plain Node, or Electron's own Resources in development
+  assert.equal(ocr.unpackedPath(p, path.join(path.sep, "r", "app.asar")), path.join(path.sep, "r", "app.asar.unpacked", "node_modules", "x.js"));
 });
 
 test("the worker reads only bundled local files: its script and the English LSTM data", () => {

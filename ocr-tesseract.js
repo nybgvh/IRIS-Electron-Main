@@ -13,6 +13,7 @@
  * the thread gets goes through unpackedPath().
  */
 
+const fs = require("fs");
 const path = require("path");
 const imageNormalize = require("./image-normalize");
 
@@ -20,12 +21,22 @@ const ENGINE_NAME   = "tesseract.js 7.0.0 (eng, LSTM)"; // transcription_engine 
 const LANG          = "eng";
 const OEM_LSTM_ONLY = 1;
 
-// "<…>/app.asar/<…>" → "<…>/app.asar.unpacked/<…>"; any other path is returned
-// as it is. `sep` is a parameter only so tests can check both separators.
-function unpackedPath(p, sep = path.sep) {
-  const packed = `${sep}app.asar${sep}`;
-  const i = p.indexOf(packed);
-  return i === -1 ? p : `${p.slice(0, i)}${sep}app.asar.unpacked${sep}${p.slice(i + packed.length)}`;
+// The app's own archive, <resources>/app.asar, or null without one (plain
+// Node). In development resourcesPath is Electron's own Resources folder, so
+// no path of the checkout lies inside it. require.resolve gives real paths,
+// so the archive is compared by its real path too.
+function appArchive() {
+  if (!process.resourcesPath) return null;
+  try { return path.join(fs.realpathSync(process.resourcesPath), "app.asar"); } catch (_) { return null; }
+}
+
+// "<archive>/<…>" → "<archive>.unpacked/<…>"; any other path is returned as it
+// is, also one that passes through some other folder named app.asar. `archive`
+// and `sep` are parameters only so tests can check both platforms.
+function unpackedPath(p, archive = appArchive(), sep = path.sep) {
+  if (!archive) return p;
+  const prefix = archive + sep;
+  return p.startsWith(prefix) ? `${archive}.unpacked${sep}${p.slice(prefix.length)}` : p;
 }
 
 // Everything the worker thread reads. corePath is passed for completeness:
