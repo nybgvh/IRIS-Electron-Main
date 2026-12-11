@@ -237,9 +237,9 @@ test("createProject checks the folder, the name and the ids before creating anyt
   assert.match(plain(await main.createGbifProject(alice, root, "../x", [a.id])).error, /cannot contain/);
   assert.match(plain(await main.createGbifProject(alice, root, "_gbif", [a.id])).error, /cannot start with/);
   assert.match(plain(await main.createGbifProject(alice, root, "quercus RUBRA", [a.id])).error, /already exists/);
-  for (const ids of [[], "1", [String(a.id)], [1.5], Array(5001).fill(a.id)]) {
+  for (const ids of [[], "1", [String(a.id)], [1.5]]) {
     await assert.rejects(main.createGbifProject(alice, root, "Quercus alba", ids),
-      /No library images were selected|Invalid library image id|At most 5000/);
+      /No library images were selected|Invalid library image id/);
   }
   assert.deepEqual(snapshot(root), before);
   assert.deepEqual(gbif.list(alice, root).map(r => r.species), [[]]);

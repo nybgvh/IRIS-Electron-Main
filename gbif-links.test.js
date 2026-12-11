@@ -473,7 +473,8 @@ test("checkCopyable splits the ids without writing anything, and checks the argu
   assert.throws(() => gbif.checkCopyable(alice, "  ", [ok.id]), /No output folder is open/);
   assert.throws(() => gbif.checkCopyable(alice, root, []), /No library images were selected/);
   assert.throws(() => gbif.checkCopyable(alice, root, [String(ok.id)]), /Invalid library image id/);
-  assert.throws(() => gbif.checkCopyable(alice, root, Array(5001).fill(ok.id)), /At most 5000/);
+  // Only a change to the selection has a size limit, not a species project.
+  assert.deepEqual(gbif.checkCopyable(alice, root, Array(5001).fill(ok.id)), { root, copyable: [ok.id], missing: [] });
 });
 
 test("writeSpeciesSources records where each copy came from and never overwrites", () => {

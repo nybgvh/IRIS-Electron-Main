@@ -309,14 +309,14 @@ function linkedSpecies(user, root) {
   return out;
 }
 
-// At most this many library rows per request (a species project or a change
-// to the selection).
+// At most this many library rows per change to the selection (setHidden); the
+// renderer sends larger changes in parts. A species project takes any number.
 const MAX_SOURCE_IDS = 5000;
 
-// A non-empty list of library row ids, without repeats.
-function sourceIdList(ids) {
+// A non-empty list of at most `max` library row ids, without repeats.
+function sourceIdList(ids, max = MAX_SOURCE_IDS) {
   if (!Array.isArray(ids) || !ids.length) throw new Error("No library images were selected.");
-  if (ids.length > MAX_SOURCE_IDS) throw new Error(`At most ${MAX_SOURCE_IDS} library images can be used at once.`);
+  if (ids.length > max) throw new Error(`At most ${max} library images can be used at once.`);
   if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) throw new Error("Invalid library image id.");
   return [...new Set(ids)];
 }
@@ -376,7 +376,7 @@ function inspectSource(user, root, id) {
 function checkCopyable(user, rootDir, sourceIds) {
   const root = requireRoot(rootDir);
   const copyable = [], missing = [];
-  for (const id of sourceIdList(sourceIds)) {
+  for (const id of sourceIdList(sourceIds, Infinity)) {
     const { reason } = inspectSource(user, root, id);
     if (reason) missing.push({ sourceId: id, reason });
     else copyable.push(id);
@@ -396,7 +396,7 @@ function checkCopyable(user, rootDir, sourceIds) {
 async function copyIntoSpecies(user, rootDir, sourceIds, picsDir) {
   const root = requireRoot(rootDir);
   const copied = [], missing = [];
-  for (const id of sourceIdList(sourceIds)) {
+  for (const id of sourceIdList(sourceIds, Infinity)) {
     const s = inspectSource(user, root, id);
     if (s.reason) { missing.push({ sourceId: id, reason: s.reason }); continue; }
     const isTiff = s.type.ext === ".tif";
