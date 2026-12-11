@@ -467,6 +467,8 @@ async function selectSpecies(sp) {
           ${runBtn("gemini", "Transcribe labels (Gemini)")}
           ${toRead ? runBtn("ocr", "Transcribe text (OCR, offline)") : ""}
         </div>` : ""}
+        ${toRead ? `
+        <p class="field-hint">Gemini reads herbarium labels into fields. OCR reads plain printed text such as textbook pages.</p>` : ""}
       </div>`;
     els.summaryBody.querySelectorAll(".pending-actions [data-mode]").forEach(btn =>
       btn.addEventListener("click", () => transcribePending(rootDir, sp.name, btn.dataset.mode)));
