@@ -405,6 +405,9 @@ function updateStats() {
 }
 
 // ── Select a species ─────────────────────────────────────
+// How the species' images are transcribed (Add Images uses it), for its header.
+const MODE_LABEL = { gemini: "Herbarium specimen (Gemini)", ocr: "Textbook / document (OCR)" };
+
 async function selectSpecies(sp) {
   state.active = sp.name;
 
@@ -423,6 +426,14 @@ async function selectSpecies(sp) {
     : sp.hasSummary
     ? "Assessment summary available"
     : "No summary generated yet";
+  const metaRoot = state.rootDir;
+  const modeShown = speciesModeOf(metaRoot, sp.name).then((mode) => {
+    const label = mode && ` · ${MODE_LABEL[mode]}`;
+    if (label && state.active === sp.name && state.rootDir === metaRoot && !els.speciesMeta.textContent.includes(label)) {
+      els.speciesMeta.textContent += label;
+    }
+    return mode;
+  });
 
   // Clear previous content
   els.sectionNav.innerHTML = "";
@@ -431,10 +442,10 @@ async function selectSpecies(sp) {
   if (!sp.hasSummary) {
     // Still load specimens for the map, and count the images not transcribed
     // yet in the species' mode.
-    const rootDir = state.rootDir;
+    const rootDir = metaRoot;
     const [specimens, mode] = await Promise.all([
       window.api.readSpecimens(rootDir, sp.name).catch(() => []),
-      speciesModeOf(rootDir, sp.name),
+      modeShown,
     ]);
     // In OCR mode the Gemini count also takes in the images OCR found no text
     // in: they are no longer pending for OCR, but Gemini may still read them.
@@ -451,7 +462,7 @@ async function selectSpecies(sp) {
     // images left, Gemini is the only button.
     const primary = toRead ? (mode || "gemini") : "gemini";
     const runBtn = (m, label) =>
-      `<button class="${m === primary ? "cta-btn" : "btn ghost"}" data-mode="${m}">${label}</button>`;
+      `<button class="${m === primary ? "cta-btn" : "btn ghost"}" data-mode="${m}" title="Also used for images added to this species later">${label}</button>`;
     renderMap(specimens);
     els.summaryBody.innerHTML = `
       <div class="no-summary-msg">
@@ -484,6 +495,7 @@ async function selectSpecies(sp) {
       window.api.readSummary(state.rootDir, sp.name),
       window.api.resolvePics(state.rootDir, sp.name),
       window.api.readSpecimens(state.rootDir, sp.name),
+      modeShown, // in the header before "Generated …"
     ]);
   } catch (err) {
     els.summaryBody.innerHTML = `<div class="no-summary-msg"><div class="icon">⚠️</div><p>IPC error: ${err.message}</p></div>`;
