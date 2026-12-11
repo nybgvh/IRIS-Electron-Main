@@ -2132,7 +2132,7 @@ const GbifPage = (function () {
       already: alreadyIds.length, alreadyIds, capped: res.capped, restorable: restorable.length,
     });
     if (!choice) return;
-    if (choice.mode === "restore") {
+    if (choice.mode === "restore" || choice.restore) {
       try {
         await returnToTray(root, restorable);
         toast(`Put ${restorable.length} image${restorable.length === 1 ? "" : "s"} back in the selection.`);
@@ -2140,7 +2140,8 @@ const GbifPage = (function () {
         if (state.rootDir === root) toast(`Could not change the selection: ${err.message}`, "error");
       }
       loadTray();
-      return;
+      // The download below saves into state.rootDir, so stop if it changed meanwhile.
+      if (choice.mode === "restore" || state.rootDir !== root) return;
     }
     const items = choice.mode === "subset" ? sample(pending, choice.n) : pending;
     if (!items.length) { toast("Nothing new to import."); return; }
@@ -2170,6 +2171,12 @@ const GbifPage = (function () {
           <div class="gbif-dups-head">${dupIds.length} already in this library — these will be skipped (not re-downloaded):</div>
           <div class="gbif-dups-ids">${dupIds.map(id => `<span class="dup-id">${esc(id)}</span>`).join("")}</div>
         </div>` : "";
+      // Images removed from the selection earlier: with new images to download
+      // they come back through this box (as with Add to Library); with none,
+      // through the only action button.
+      const restoreBox = info.restorable && !noPending ? `
+        <p><label class="settings-check"><input type="checkbox" id="gbif-restore" checked />
+          Also put the ${info.restorable} image(s) removed earlier back in the selection (nothing is downloaded)</label></p>` : "";
       const onKey = (e) => { if (e.key === "Escape") done(null); };
       const done = (v) => { g.prompting = false; document.removeEventListener("keydown", onKey); rootEl.innerHTML = ""; resolve(v); };
 
@@ -2184,6 +2191,7 @@ const GbifPage = (function () {
               <p>Found <strong>${info.found}</strong> imaged specimen(s)${already}.</p>
               ${capNote}
               ${dupBlock}
+              ${restoreBox}
               ${noPending ? '<p class="muted">All of these are already imported into this library — nothing new to download.</p>' : `
               <div class="gbif-subset-row">
                 <label>Random subset of
@@ -2194,7 +2202,7 @@ const GbifPage = (function () {
             </div>
             <div class="modal-actions">
               <button class="btn ghost sm" data-act="cancel">Cancel</button>
-              ${info.restorable ? `<button class="btn ghost sm" data-act="restore" title="These were removed from the selection earlier. Nothing is downloaded.">Put ${info.restorable} back in the selection</button>` : ""}
+              ${info.restorable && noPending ? `<button class="btn sm" data-act="restore" title="These were removed from the selection earlier. Nothing is downloaded.">Put ${info.restorable} back in the selection</button>` : ""}
               ${noPending ? "" : `<button class="btn ghost sm" data-act="subset">Download subset</button>`}
               ${noPending ? "" : `<button class="btn sm" data-act="all">Download all ${info.pending}</button>`}
             </div>
@@ -2205,14 +2213,15 @@ const GbifPage = (function () {
       const bd = q("[data-backdrop]");
       bd.addEventListener("click", (e) => { if (e.target === bd) done(null); });
       const cancel = q('[data-act="cancel"]'); if (cancel) cancel.addEventListener("click", () => done(null));
-      const allBtn = q('[data-act="all"]'); if (allBtn) allBtn.addEventListener("click", () => done({ mode: "all" }));
+      const restoreToo = () => { const box = q("#gbif-restore"); return !!(box && box.checked); };
+      const allBtn = q('[data-act="all"]'); if (allBtn) allBtn.addEventListener("click", () => done({ mode: "all", restore: restoreToo() }));
       const restoreBtn = q('[data-act="restore"]'); if (restoreBtn) restoreBtn.addEventListener("click", () => done({ mode: "restore" }));
       const subBtn = q('[data-act="subset"]');
       if (subBtn) subBtn.addEventListener("click", () => {
         const inp = q("#gbif-subset-n");
         let n = parseInt(inp && inp.value, 10);
         if (!Number.isFinite(n) || n < 1) n = defN;
-        done({ mode: "subset", n: Math.min(n, maxN) });
+        done({ mode: "subset", n: Math.min(n, maxN), restore: restoreToo() });
       });
       document.addEventListener("keydown", onKey);
     });
