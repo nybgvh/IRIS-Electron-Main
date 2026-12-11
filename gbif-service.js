@@ -148,7 +148,7 @@ async function saveImport(user, rootDir, ref, imageData) {
   if (buffer.length > MAX_IMAGE_BYTES) throw new Error("Image exceeds the 60 MB limit.");
   // Reject non-images (e.g. an HTML "Request Rejected" page a bot-blocking host
   // returned) BEFORE storing, so a broken item is never created in the library.
-  if (!isImage(buffer)) {
+  if (!sniffImage(buffer)) {
     throw new Error(`The download for GBIF ${id} was not a valid image — the host likely blocked it.`);
   }
 
@@ -194,23 +194,24 @@ function decodeImage(imageData) {
   return null;
 }
 
-// Magic-byte sniff — replaces sharp's decode check. Rejects HTML "blocked"
-// pages and other non-raster payloads before anything is written to the library.
-function isImage(buf) {
-  if (!buf || buf.length < 12) return false;
+// Magic-byte sniff — replaces sharp's decode check. Returns the real format as
+// { ext, mime }, or null for HTML "blocked" pages and other non-raster payloads,
+// which are rejected before anything is written to the library.
+function sniffImage(buf) {
+  if (!buf || buf.length < 12) return null;
   // JPEG
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: ".jpg", mime: "image/jpeg" };
   // PNG
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: ".png", mime: "image/png" };
   // GIF87a / GIF89a
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true;
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return { ext: ".gif", mime: "image/gif" };
   // WEBP: "RIFF"...."WEBP"
   if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
-      buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return true;
+      buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return { ext: ".webp", mime: "image/webp" };
   // TIFF (little- and big-endian)
-  if (buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) return true;
-  if (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a) return true;
-  return false;
+  if ((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
+      (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a)) return { ext: ".tif", mime: "image/tiff" };
+  return null;
 }
 
 function list(user, rootDir) {
@@ -348,4 +349,5 @@ module.exports = {
   getOccurrence, saveImport, list, remove, parseOccurrenceId, enumerateSearch,
   bookmarkSearch, listBookmarks, removeBookmark,
   _buildSearchApiUrl: buildSearchApiUrl, // test seam
+  _sniffImage: sniffImage,               // test seam
 };
