@@ -494,3 +494,104 @@ test("writeSpeciesSources records where each copy came from and never overwrites
   finally { fs.writeFileSync = real; }
   assert.deepEqual(fs.readdirSync(path.join(other, "vv_run")), []);
 });
+
+// ── remove ────────────────────────────────────────────────────────────────────
+
+// Rows of a table as saved on disk (the library's own queries hide some).
+async function savedRows(sql, params = []) {
+  const SQL = await require("sql.js")();
+  const saved = new SQL.Database(fs.readFileSync(path.join(userData, "redlist.db")));
+  const out = [];
+  const st = saved.prepare(sql);
+  st.bind(params);
+  while (st.step()) out.push(st.getAsObject());
+  st.free();
+  saved.close();
+  return out;
+}
+
+test("remove() of a row in no species deletes its file, row, hidden flag and stale links", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root), b = libraryImage(alice, root);
+  addSpecies(alice.id, root, "Quercus_alba"); // its folder is gone, so the link is stale
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
+  gbif.setHidden(alice, root, [a.id], true);
+
+  assert.deepEqual(gbif.remove(alice, a.id), { ok: true });
+  assert.equal(fs.existsSync(a.file_path), false);
+  assert.equal(db.getGbifSource(alice.id, a.id), null);
+  assert.deepEqual(await savedRows("SELECT * FROM gbif_tray_hidden WHERE gbif_source_id=?", [a.id]), []);
+  assert.deepEqual(await savedRows("SELECT * FROM gbif_species_links WHERE gbif_source_id=?", [a.id]), []);
+  assert.deepEqual(fs.readFileSync(b.file_path), JPEG);
+  assert.deepEqual(gbif.list(alice, root).map(r => r.id), [b.id]);
+});
+
+test("remove() never deletes a file outside the row's library folder", () => {
+  const root = makeRoot();
+  const pics = newPics(root, "Quercus_rubra");
+  const theirs = path.join(pics, "GBIF_1.jpg");
+  fs.writeFileSync(theirs, JPEG);
+  const otherRoot = makeRoot();
+  const otherLibrary = path.join(otherRoot, "_gbif", "GBIF_2.jpg");
+  fs.writeFileSync(otherLibrary, JPEG);
+  for (const filePath of [theirs, path.join(root, "_gbif", "..", "Quercus_rubra", "pics", "GBIF_1.jpg"), otherLibrary]) {
+    const row = db.createGbifSource({ user_id: alice.id, root_dir: root, gbif_id: String(nextGbifId++), file_path: filePath });
+    assert.deepEqual(gbif.remove(alice, row.id), { ok: true });
+    assert.equal(db.getGbifSource(alice.id, row.id), null);
+  }
+  assert.deepEqual(fs.readFileSync(theirs), JPEG);
+  assert.deepEqual(fs.readFileSync(otherLibrary), JPEG);
+});
+
+test("remove() of a row in a species keeps its citation and the species' copy", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const copy = `GBIF_${a.gbif_id}.jpg`;
+  speciesWith(alice, root, "Quercus_alba", [copy]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", copy);
+
+  assert.deepEqual(gbif.remove(alice, a.id), { ok: true, kept: true, species: ["Quercus_alba"] });
+  assert.equal(fs.existsSync(a.file_path), false);
+  assert.ok(fs.existsSync(path.join(root, "Quercus_alba", "pics", copy)));
+  const [row] = gbif.list(alice, root);
+  assert.equal(row.id, a.id);
+  assert.equal(row.file_path, null);
+  assert.equal(row.citation, a.citation);
+  assert.deepEqual(row.species, ["Quercus_alba"]);
+  // Removing it again changes nothing.
+  assert.deepEqual(gbif.remove(alice, a.id), { ok: true, kept: true, species: ["Quercus_alba"] });
+  assert.equal(gbif.list(alice, root)[0].citation, a.citation);
+});
+
+test("remove() keeps a library file that another account's row still uses", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  const b = db.createGbifSource({ user_id: bob.id, root_dir: root, gbif_id: a.gbif_id, file_path: a.file_path, citation: "Bob's" });
+
+  assert.deepEqual(gbif.remove(alice, a.id), { ok: true });
+  assert.equal(db.getGbifSource(alice.id, a.id), null);
+  assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
+  assert.deepEqual(gbif.list(bob, root).map(r => [r.id, r.file_path, r.citation]), [[b.id, a.file_path, "Bob's"]]);
+  // The last user of the file deletes it.
+  assert.deepEqual(gbif.remove(bob, b.id), { ok: true });
+  assert.equal(fs.existsSync(a.file_path), false);
+});
+
+test("remove() of a linked row whose file is shared keeps both the file and the citation", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  db.createGbifSource({ user_id: bob.id, root_dir: root, gbif_id: a.gbif_id, file_path: a.file_path });
+  speciesWith(alice, root, "Quercus_alba", [`GBIF_${a.gbif_id}.jpg`]);
+  db.linkGbifToSpecies(alice.id, root, a.id, "Quercus_alba", `GBIF_${a.gbif_id}.jpg`);
+  assert.equal(gbif.remove(alice, a.id).kept, true);
+  assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
+  assert.equal(db.getGbifSource(alice.id, a.id).file_path, null);
+});
+
+test("remove() refuses another user's row and changes nothing", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root);
+  assert.throws(() => gbif.remove(bob, a.id), /GBIF reference not found/);
+  assert.deepEqual(fs.readFileSync(a.file_path), JPEG);
+  assert.equal(db.getGbifSource(alice.id, a.id).file_path, a.file_path);
+});

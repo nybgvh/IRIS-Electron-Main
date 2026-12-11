@@ -539,13 +539,30 @@ function removeBookmark(user, id) {
   return { ok: true };
 }
 
-// Remove a GBIF reference row and its stored image file.
+// Remove a GBIF reference row and its stored image file. The file is deleted
+// only when it is in the row's library folder and no other library row (also
+// of another account using the same output folder) still names it. A row whose
+// image is in a species project keeps its citation for References and the
+// exports: only its library file goes, and { ok, kept, species } is returned.
 function remove(user, id) {
   const row = db.getGbifSource(user.id, id);
   if (!row) throw new Error("GBIF reference not found.");
-  if (row.file_path) { try { fs.unlinkSync(row.file_path); } catch (_) { /* already gone */ } }
-  db.removeGbifSource(user.id, id);
-  return { ok: true };
+  const species = linkedSpecies(user, row.root_dir).get(row.id) || [];
+  const file = libraryFile(row);
+  const shared = file && (db.countOtherGbifFileUses(row.id, row.file_path) > 0 ||
+    (file !== row.file_path && db.countOtherGbifFileUses(row.id, file) > 0));
+  if (species.length) {
+    db.clearGbifFilePath(user.id, id);
+  } else {
+    db.transaction(() => {
+      db.removeGbifSource(user.id, id);
+      db.unlinkGbifSource(user.id, id);
+      db.setGbifHidden(user.id, [id], false);
+    });
+  }
+  // After the database change, so a failed one never costs the file.
+  if (file && !shared) { try { fs.unlinkSync(file); } catch (_) { /* already gone */ } }
+  return species.length ? { ok: true, kept: true, species } : { ok: true };
 }
 
 module.exports = {
