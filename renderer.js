@@ -28,6 +28,17 @@ const authTabs     = document.querySelectorAll(".auth-tab");
 
 const { clearAuthError } = window.IrisAuth.init(onLoggedIn);
 
+// The sign-in screen shows every message in one box (auth-renderer.js). A
+// message that only tells the user what to do next, such as "Verification
+// email requested", is not an error, so the box gets the warning color for it.
+const AUTH_NOTICES = [/Verification email requested\./, /^Verify your email before continuing\./, /^If an account exists for this email/];
+{
+  const box = document.getElementById("auth-error");
+  const mark = () => box.classList.toggle("notice", AUTH_NOTICES.some(re => re.test(box.textContent)));
+  new MutationObserver(mark).observe(box, { childList: true, characterData: true, subtree: true });
+  mark();
+}
+
 function onLoggedIn(user) {
   authScreen.classList.add("hidden");
   // The app stays inert behind the auth screen until a verified sign-in, so
