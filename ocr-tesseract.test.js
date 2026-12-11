@@ -195,7 +195,10 @@ test("the package leaves out the browser cores, the legacy data and tesseract.js
   const emptyOrMissing = (d) => !fs.existsSync(d) || fs.readdirSync(d).length === 0;
   assert.deepEqual(fs.readdirSync(nm("tesseract.js-core")).filter((f) => f.endsWith(".wasm.js")), []);
   for (const d of [nm("@tesseract.js-data/eng", "4.0.0"), nm("tesseract.js", "dist"), nm("tesseract.js", "docs")]) assert.ok(emptyOrMissing(d), d);
-  // tesseract.js 7.0.0's Node worker loads the plain, simd or relaxedsimd core.
+  // tesseract.js 7.0.0's Node worker loads the plain, simd or relaxedsimd core,
+  // never an -lstm one: it hands node/getCore.js the boolean lstmOnly, which
+  // that file compares with OEM numbers, so the -lstm builds are left out.
+  assert.deepEqual(fs.readdirSync(nm("tesseract.js-core")).filter((f) => /-lstm\./.test(f)), []);
   for (const core of ["tesseract-core", "tesseract-core-simd", "tesseract-core-relaxedsimd"]) {
     for (const ext of [".js", ".wasm"]) assert.ok(fs.existsSync(nm("tesseract.js-core", core + ext)), core + ext);
   }
