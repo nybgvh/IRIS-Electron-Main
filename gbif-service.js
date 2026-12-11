@@ -159,7 +159,7 @@ async function saveImport(user, rootDir, ref, imageData) {
   let bytes = buffer, ext = type.ext;
   if (ext === ".tif") {
     try {
-      bytes = imageNormalize.encodeJpeg(await imageNormalize.decodeToBgra(buffer, ".tif"));
+      bytes = await tiffToJpeg(buffer);
       ext = ".jpg";
     } catch (e) {
       throw new Error(`The TIFF image for GBIF ${id} could not be converted to JPEG (${e.message}). Nothing was saved.`);
@@ -200,6 +200,11 @@ async function saveImport(user, rootDir, ref, imageData) {
   });
 
   return { ...row, imported: true };
+}
+
+// The same 16 MP cap and quality as the JPEG copies in pics/.
+async function tiffToJpeg(buf) {
+  return imageNormalize.encodeJpeg(await imageNormalize.decodeToBgra(buf, ".tif"));
 }
 
 // Write to a temporary name in the same folder, then rename, so filePath never
@@ -304,6 +309,117 @@ function setHidden(user, rootDir, sourceIds, hidden) {
   });
   db.setGbifHidden(user.id, own, hidden);
   return { ok: true, changed: own.length };
+}
+
+// --- species projects from library rows ------------------------------------
+
+// The library file of `row` as an absolute path, or null unless file_path
+// names a file directly in <row's root>/_gbif, the only place saveImport
+// writes. Nothing outside that folder is ever read as, or deleted as, a
+// library file.
+function libraryFile(row) {
+  if (!row || typeof row.file_path !== "string" || !path.isAbsolute(row.file_path)) return null;
+  if (typeof row.root_dir !== "string" || !row.root_dir) return null;
+  const file = path.resolve(row.file_path);
+  return path.dirname(file) === path.resolve(row.root_dir, GBIF_DIRNAME) ? file : null;
+}
+
+// Library row `id` of root with its file and real format, or { reason } when
+// it cannot go into a species project. Reads only the first bytes of the file.
+function inspectSource(user, root, id) {
+  const row = db.getGbifSource(user.id, id);
+  if (!row || row.root_dir !== root) return { reason: "This image is not in the library of this output folder." };
+  if (!/^\d+$/.test(String(row.gbif_id))) return { reason: "This library entry has no valid GBIF id." };
+  if (!row.file_path) return { reason: "Its image was removed from the library." };
+  const src = libraryFile(row);
+  if (!src) return { reason: `Its image is not in the library folder (${GBIF_DIRNAME}).` };
+  let head = Buffer.alloc(16);
+  try {
+    if (!fs.lstatSync(src).isFile()) return { reason: "Its library file is not a regular file." };
+    const fd = fs.openSync(src, "r");
+    try { head = head.subarray(0, fs.readSync(fd, head, 0, head.length, 0)); } finally { fs.closeSync(fd); }
+  } catch (e) {
+    return { reason: e.code === "ENOENT" ? "Its image file is missing from the library folder." : `Its image file could not be read (${e.code || e.message}).` };
+  }
+  const type = sniffImage(head);
+  if (!type) return { reason: "Its library file is not an image." };
+  if (type.ext === ".gif") return { reason: "GIF images cannot be transcribed." };
+  return { row, src, type };
+}
+
+// Which library rows of rootDir can go into a species project, and why the
+// others cannot. Checks the arguments; reads only the first bytes of files.
+function checkCopyable(user, rootDir, sourceIds) {
+  const root = requireRoot(rootDir);
+  const copyable = [], missing = [];
+  for (const id of sourceIdList(sourceIds)) {
+    const { reason } = inspectSource(user, root, id);
+    if (reason) missing.push({ sourceId: id, reason });
+    else copyable.push(id);
+  }
+  return { root, copyable, missing };
+}
+
+/*
+ * Copy the images of library rows `sourceIds` into a species' pics/ folder as
+ * GBIF_<gbif_id>.<ext>, the extension of their real format. A TIFF becomes a
+ * JPEG, as in saveImport. Only rows of this user and of rootDir are used, and
+ * only files inside its library folder are read. Files are copied, never
+ * linked or moved, and nothing in picsDir is overwritten. Rows that cannot be
+ * used (gone, unreadable, GIF, name taken) are listed in `missing`. Writes
+ * nothing outside picsDir.
+ */
+async function copyIntoSpecies(user, rootDir, sourceIds, picsDir) {
+  const root = requireRoot(rootDir);
+  const copied = [], missing = [];
+  for (const id of sourceIdList(sourceIds)) {
+    const s = inspectSource(user, root, id);
+    if (s.reason) { missing.push({ sourceId: id, reason: s.reason }); continue; }
+    const isTiff = s.type.ext === ".tif";
+    const fileName = `GBIF_${s.row.gbif_id}${isTiff ? ".jpg" : s.type.ext}`;
+    const dest = path.join(picsDir, fileName);
+    let jpeg = null;
+    if (isTiff) {
+      try { jpeg = await tiffToJpeg(fs.readFileSync(s.src)); }
+      catch (e) { missing.push({ sourceId: id, reason: `Its TIFF image could not be converted to JPEG (${e.message}).` }); continue; }
+    }
+    try {
+      if (jpeg) fs.writeFileSync(dest, jpeg, { flag: "wx" });
+      else fs.copyFileSync(s.src, dest, fs.constants.COPYFILE_EXCL);
+    } catch (e) {
+      if (e.code === "EEXIST") { missing.push({ sourceId: id, reason: `A file named ${fileName} is already in the project.` }); continue; }
+      // Not EEXIST, so dest was not there before: remove what this call wrote.
+      try { fs.unlinkSync(dest); } catch (_) { /* never created */ }
+      throw e;
+    }
+    copied.push({ sourceId: id, fileName });
+  }
+  return { copied, missing };
+}
+
+// Writes <speciesDir>/vv_run/gbif_sources.json: where each copied image came
+// from, keyed by its file stem, in the shape the earlier GBIF project builds
+// wrote. It travels with the species folder. Never overwrites an existing file.
+function writeSpeciesSources(user, speciesDir, copied) {
+  const sources = {};
+  for (const { sourceId, fileName } of copied) {
+    const row = db.getGbifSource(user.id, sourceId);
+    if (!row) continue;
+    sources[path.basename(fileName, path.extname(fileName))] = {
+      gbif_id: row.gbif_id, occurrence_url: row.occurrence_url, image_url: row.image_url,
+      scientific_name: row.scientific_name, catalog_number: row.catalog_number,
+      country: row.country, citation: row.citation,
+    };
+  }
+  const dir = path.join(speciesDir, "vv_run");
+  const file = path.join(dir, "gbif_sources.json");
+  fs.mkdirSync(dir, { recursive: true });
+  try { fs.writeFileSync(file, JSON.stringify(sources, null, 2), { encoding: "utf-8", flag: "wx" }); }
+  catch (e) {
+    // Not EEXIST, so the file was not there before: remove a partial one.
+    if (e.code !== "EEXIST") { try { fs.unlinkSync(file); } catch (_) { /* never created */ } }
+    throw e;
+  }
 }
 
 // --- bulk enumeration (download all images in a search) --------------------
@@ -435,7 +551,7 @@ function remove(user, id) {
 module.exports = {
   getOccurrence, saveImport, list, remove, parseOccurrenceId, enumerateSearch,
   bookmarkSearch, listBookmarks, removeBookmark,
-  setHidden,
+  setHidden, checkCopyable, copyIntoSpecies, writeSpeciesSources,
   _buildSearchApiUrl: buildSearchApiUrl, // test seam
   _sniffImage: sniffImage,               // test seam
 };

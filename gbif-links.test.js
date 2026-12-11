@@ -189,10 +189,11 @@ function makeRoot() {
   return root;
 }
 
-// A library row of `user` in root whose file holds `bytes` (no file if null).
-function libraryImage(user, root, bytes = JPEG, name) {
+// A library row of `user` in root whose file GBIF_<id><ext> holds `bytes`
+// (no file if null).
+function libraryImage(user, root, bytes = JPEG, ext = ".jpg") {
   const gbifId = String(nextGbifId++);
-  const filePath = path.join(root, "_gbif", name || `GBIF_${gbifId}.jpg`);
+  const filePath = path.join(root, "_gbif", `GBIF_${gbifId}${ext}`);
   if (bytes) fs.writeFileSync(filePath, bytes);
   return db.createGbifSource({
     user_id: user.id, root_dir: root, gbif_id: gbifId, file_path: filePath,
@@ -273,4 +274,223 @@ test("setHidden() refuses bad arguments", () => {
   }
   assert.throws(() => gbif.setHidden(alice, root, [a.id], "yes"), /Invalid hidden flag/);
   assert.equal(gbif.list(alice, root)[0].hidden, false);
+});
+
+// ── copyIntoSpecies ───────────────────────────────────────────────────────────
+
+const imageNormalize = require("./image-normalize");
+
+// encodeJpeg needs Electron's nativeImage, so tests swap in a stand-in.
+async function withEncoder(encode, fn) {
+  const real = imageNormalize.encodeJpeg;
+  imageNormalize.encodeJpeg = encode;
+  try { await fn(); } finally { imageNormalize.encodeJpeg = real; }
+}
+
+// A real 3 x 2 TIFF (big-endian, as UTIF writes it).
+function tinyTiff() {
+  const UTIF = require("utif2");
+  return Buffer.from(UTIF.encodeImage(new Uint8Array(3 * 2 * 4).fill(200), 3, 2));
+}
+
+// Every file under root except those in the species' pics/, with its bytes.
+function snapshot(root, except) {
+  const out = {};
+  for (const f of listTree(root)) {
+    const p = path.join(root, f);
+    if (except && p.startsWith(except + path.sep)) continue;
+    out[f] = fs.statSync(p).isFile() ? fs.readFileSync(p).toString("base64") : "dir";
+  }
+  return out;
+}
+
+function newPics(root, name = "Quercus_alba") {
+  const pics = path.join(root, name, "pics");
+  fs.mkdirSync(pics, { recursive: true });
+  return pics;
+}
+
+test("copyIntoSpecies copies this user's rows under their real extension and leaves the library as it was", async () => {
+  const root = makeRoot();
+  const jpg = libraryImage(alice, root, JPEG);
+  const png = libraryImage(alice, root, PNG, ".png");
+  const oldPng = libraryImage(alice, root, PNG, ".jpg");  // an old row: PNG bytes named .jpg
+  const webp = libraryImage(alice, root, WEBP, ".webp");
+
+  const pics = newPics(root);
+  const before = snapshot(root, pics);
+  const result = await gbif.copyIntoSpecies(alice, root, [jpg.id, png.id, oldPng.id, webp.id, jpg.id], pics);
+
+  assert.deepEqual(result.missing, []);
+  assert.deepEqual(result.copied, [
+    { sourceId: jpg.id, fileName: `GBIF_${jpg.gbif_id}.jpg` },
+    { sourceId: png.id, fileName: `GBIF_${png.gbif_id}.png` },
+    { sourceId: oldPng.id, fileName: `GBIF_${oldPng.gbif_id}.png` },
+    { sourceId: webp.id, fileName: `GBIF_${webp.gbif_id}.webp` },
+  ]);
+  assert.deepEqual(fs.readFileSync(path.join(pics, `GBIF_${jpg.gbif_id}.jpg`)), JPEG);
+  assert.deepEqual(fs.readFileSync(path.join(pics, `GBIF_${png.gbif_id}.png`)), PNG);
+  assert.deepEqual(fs.readFileSync(path.join(pics, `GBIF_${oldPng.gbif_id}.png`)), PNG);
+  assert.deepEqual(fs.readFileSync(path.join(pics, `GBIF_${webp.gbif_id}.webp`)), WEBP);
+  // Copies, not links or moves: the library files are untouched and separate.
+  assert.deepEqual(snapshot(root, pics), before);
+  assert.notEqual(fs.statSync(path.join(pics, `GBIF_${png.gbif_id}.png`)).ino, fs.statSync(png.file_path).ino);
+});
+
+test("copyIntoSpecies refuses rows of another user or another folder and writes only into pics/", async () => {
+  const root = makeRoot(), other = makeRoot();
+  const mine = libraryImage(alice, root), bobs = libraryImage(bob, root), elsewhere = libraryImage(alice, other);
+  const pics = newPics(root);
+  const before = { root: snapshot(root, pics), other: snapshot(other) };
+  const result = await gbif.copyIntoSpecies(alice, root, [bobs.id, elsewhere.id, 987654, mine.id], pics);
+  assert.deepEqual(result.copied, [{ sourceId: mine.id, fileName: `GBIF_${mine.gbif_id}.jpg` }]);
+  assert.deepEqual(result.missing.map(m => m.sourceId), [bobs.id, elsewhere.id, 987654]);
+  for (const m of result.missing) assert.equal(m.reason, "This image is not in the library of this output folder.");
+  assert.deepEqual(fs.readdirSync(pics), [`GBIF_${mine.gbif_id}.jpg`]);
+  assert.deepEqual(snapshot(root, pics), before.root);
+  assert.deepEqual(snapshot(other), before.other);
+});
+
+test("copyIntoSpecies never reads a file outside the library folder", async () => {
+  const root = makeRoot();
+  const elsewhere = path.join(root, "Quercus_rubra", "pics");
+  fs.mkdirSync(elsewhere, { recursive: true });
+  fs.writeFileSync(path.join(elsewhere, "mine.jpg"), JPEG);
+  const outside = [
+    path.join(elsewhere, "mine.jpg"),                        // another species' image
+    path.join(root, "_gbif", "..", "Quercus_rubra", "pics", "mine.jpg"),
+    path.join(root, "_gbif", "sub", "GBIF_1.jpg"),
+    "_gbif/GBIF_2.jpg",                                       // relative
+  ];
+  const rows = outside.map(filePath =>
+    db.createGbifSource({ user_id: alice.id, root_dir: root, gbif_id: String(nextGbifId++), file_path: filePath }));
+  fs.mkdirSync(path.join(root, "_gbif", "sub"));
+  fs.writeFileSync(path.join(root, "_gbif", "sub", "GBIF_1.jpg"), JPEG);
+  const pics = newPics(root);
+  const result = await gbif.copyIntoSpecies(alice, root, rows.map(r => r.id), pics);
+  assert.deepEqual(result.copied, []);
+  for (const m of result.missing) assert.equal(m.reason, "Its image is not in the library folder (_gbif).");
+  assert.deepEqual(fs.readdirSync(pics), []);
+});
+
+test("copyIntoSpecies lists GIFs, missing, removed and unreadable files, and never overwrites", async () => {
+  const root = makeRoot();
+  const gif = libraryImage(alice, root, GIF);
+  const gone = libraryImage(alice, root, null);
+  const removed = libraryImage(alice, root, JPEG);
+  db.clearGbifFilePath(alice.id, removed.id);
+  const html = libraryImage(alice, root, Buffer.from("<!DOCTYPE html><html>blocked</html>"));
+  const tiny = libraryImage(alice, root, Buffer.from([0xff, 0xd8, 0xff]));
+  const taken = libraryImage(alice, root, JPEG);
+  const linked = libraryImage(alice, root, null);
+  fs.symlinkSync(taken.file_path, linked.file_path);
+  const pics = newPics(root);
+  fs.writeFileSync(path.join(pics, `GBIF_${taken.gbif_id}.jpg`), "the user's own file");
+
+  const result = await gbif.copyIntoSpecies(alice, root, [gif, gone, removed, html, tiny, taken, linked].map(r => r.id), pics);
+  assert.deepEqual(result.copied, []);
+  assert.deepEqual(result.missing, [
+    { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
+    { sourceId: gone.id, reason: "Its image file is missing from the library folder." },
+    { sourceId: removed.id, reason: "Its image was removed from the library." },
+    { sourceId: html.id, reason: "Its library file is not an image." },
+    { sourceId: tiny.id, reason: "Its library file is not an image." },
+    { sourceId: taken.id, reason: `A file named GBIF_${taken.gbif_id}.jpg is already in the project.` },
+    { sourceId: linked.id, reason: "Its library file is not a regular file." },
+  ]);
+  assert.equal(fs.readFileSync(path.join(pics, `GBIF_${taken.gbif_id}.jpg`), "utf8"), "the user's own file");
+  assert.deepEqual(fs.readdirSync(pics), [`GBIF_${taken.gbif_id}.jpg`]);
+});
+
+test("copyIntoSpecies converts a TIFF library file to JPEG, and lists one it cannot convert", async () => {
+  const root = makeRoot();
+  const tiff = libraryImage(alice, root, tinyTiff());              // an old row from before TIFF was converted
+  const broken = libraryImage(alice, root, tinyTiff());
+  const pics = newPics(root);
+  let decoded = null;
+  await withEncoder(d => { decoded = d; return JPEG; }, async () => {
+    const result = await gbif.copyIntoSpecies(alice, root, [tiff.id], pics);
+    assert.deepEqual(result, { copied: [{ sourceId: tiff.id, fileName: `GBIF_${tiff.gbif_id}.jpg` }], missing: [] });
+  });
+  await withEncoder(() => { throw new Error("encoder broke"); }, async () => {
+    const result = await gbif.copyIntoSpecies(alice, root, [broken.id], pics);
+    assert.deepEqual(result, { copied: [], missing: [
+      { sourceId: broken.id, reason: "Its TIFF image could not be converted to JPEG (encoder broke)." },
+    ] });
+  });
+  assert.equal(decoded.width, 3);
+  assert.equal(decoded.height, 2);
+  assert.deepEqual(fs.readdirSync(pics), [`GBIF_${tiff.gbif_id}.jpg`]);
+  assert.deepEqual(fs.readFileSync(path.join(pics, `GBIF_${tiff.gbif_id}.jpg`)), JPEG);
+  assert.deepEqual(fs.readFileSync(tiff.file_path), tinyTiff());
+  assert.deepEqual(fs.readFileSync(broken.file_path), tinyTiff());
+});
+
+test("a copy that fails halfway is removed and the error is passed on", async () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root, JPEG), b = libraryImage(alice, root, PNG);
+  const pics = newPics(root);
+  const real = fs.copyFileSync;
+  fs.copyFileSync = function (src, dest, mode) {
+    if (src === b.file_path) { fs.writeFileSync(dest, "half"); throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); }
+    return real.call(this, src, dest, mode);
+  };
+  try { await assert.rejects(gbif.copyIntoSpecies(alice, root, [a.id, b.id], pics), /disk full/); }
+  finally { fs.copyFileSync = real; }
+  assert.deepEqual(fs.readdirSync(pics), [`GBIF_${a.gbif_id}.jpg`]);
+  assert.deepEqual(fs.readFileSync(b.file_path), PNG);
+});
+
+test("checkCopyable splits the ids without writing anything, and checks the arguments", () => {
+  const root = makeRoot();
+  const ok = libraryImage(alice, root, JPEG), gif = libraryImage(alice, root, GIF), bobs = libraryImage(bob, root);
+  const before = snapshot(root);
+  const plan = gbif.checkCopyable(alice, root, [ok.id, gif.id, bobs.id, ok.id]);
+  assert.deepEqual(plan, {
+    root, copyable: [ok.id],
+    missing: [
+      { sourceId: gif.id, reason: "GIF images cannot be transcribed." },
+      { sourceId: bobs.id, reason: "This image is not in the library of this output folder." },
+    ],
+  });
+  assert.deepEqual(snapshot(root), before);
+  assert.throws(() => gbif.checkCopyable(alice, "  ", [ok.id]), /No output folder is open/);
+  assert.throws(() => gbif.checkCopyable(alice, root, []), /No library images were selected/);
+  assert.throws(() => gbif.checkCopyable(alice, root, [String(ok.id)]), /Invalid library image id/);
+  assert.throws(() => gbif.checkCopyable(alice, root, Array(5001).fill(ok.id)), /At most 5000/);
+});
+
+test("writeSpeciesSources records where each copy came from and never overwrites", () => {
+  const root = makeRoot();
+  const a = libraryImage(alice, root, JPEG), b = libraryImage(alice, root, PNG);
+  const dir = path.join(root, "Quercus_alba");
+  fs.mkdirSync(dir);
+  gbif.writeSpeciesSources(alice, dir, [
+    { sourceId: a.id, fileName: `GBIF_${a.gbif_id}.jpg` },
+    { sourceId: b.id, fileName: `GBIF_${b.gbif_id}.png` },
+    { sourceId: libraryImage(bob, root).id, fileName: "GBIF_1.jpg" }, // not Alice's: left out
+  ]);
+  const file = path.join(dir, "vv_run", "gbif_sources.json");
+  const entry = r => ({
+    gbif_id: r.gbif_id, occurrence_url: r.occurrence_url, image_url: r.image_url,
+    scientific_name: r.scientific_name, catalog_number: r.catalog_number, country: r.country, citation: r.citation,
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")),
+    { [`GBIF_${a.gbif_id}`]: entry(a), [`GBIF_${b.gbif_id}`]: entry(b) });
+  const written = fs.readFileSync(file);
+  assert.throws(() => gbif.writeSpeciesSources(alice, dir, []), { code: "EEXIST" });
+  assert.deepEqual(fs.readFileSync(file), written);
+
+  // A write that fails halfway leaves no partial file.
+  const other = path.join(root, "Quercus_rubra");
+  fs.mkdirSync(other);
+  const real = fs.writeFileSync;
+  fs.writeFileSync = function (target, data, ...rest) {
+    if (!String(target).endsWith("gbif_sources.json")) return real.call(this, target, data, ...rest);
+    real.call(this, target, String(data).slice(0, 10), ...rest);
+    throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+  };
+  try { assert.throws(() => gbif.writeSpeciesSources(alice, other, [{ sourceId: a.id, fileName: "GBIF_1.jpg" }]), /disk full/); }
+  finally { fs.writeFileSync = real; }
+  assert.deepEqual(fs.readdirSync(path.join(other, "vv_run")), []);
 });
